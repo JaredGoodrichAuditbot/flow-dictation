@@ -28,7 +28,7 @@ set "BVENV_PY=build-venv\Scripts\python.exe"
 REM Reuse the build environment if it already has everything (fast re-runs);
 REM only (re)create + install when it's missing or incomplete.
 if exist "%BVENV_PY%" (
-  "%BVENV_PY%" -c "import moonshine_voice, numpy, PyInstaller" >nul 2>nul && goto :have_env
+  "%BVENV_PY%" -c "import moonshine_voice, onnx_asr, numpy, PyInstaller" >nul 2>nul && goto :have_env
   echo Build environment incomplete - rebuilding it...
   rmdir /s /q build-venv
 )
