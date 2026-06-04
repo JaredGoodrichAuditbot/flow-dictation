@@ -39,7 +39,7 @@ echo.
 
 call :find_iscc
 if not defined ISCC (
-  echo Inno Setup not found - downloading and installing it (per-machine, ~1 min)...
+  echo Inno Setup not found - downloading and installing it now, about 1 min...
   set "ISINST=%TEMP%\innosetup-flow.exe"
   curl -L -o "!ISINST!" "https://jrsoftware.org/download.php/is.exe"
   if not exist "!ISINST!" (
@@ -52,7 +52,7 @@ if not defined ISCC (
 )
 
 if not defined ISCC (
-  echo ERROR: Inno Setup compiler (ISCC.exe) still not found.
+  echo ERROR: Inno Setup compiler ISCC.exe still not found.
   echo Install it manually from https://jrsoftware.org/isdl.php then re-run.
   pause & exit /b 1
 )
