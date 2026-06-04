@@ -58,6 +58,7 @@ INPUT_DEVICE = None       # None = auto-detect mic; or set a sounddevice index/n
 PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
+MIN_SPEECH_RMS = 0.006    # ignore near-silent holds before calling the model
 
 # Selectable models, shown in the overlay's right-click menu. Two engines:
 #   moonshine -> Moonshine ModelArch int (tiny/base/small/medium)
@@ -236,6 +237,13 @@ def transcribe(engine, audio):
     return engine.transcribe(audio)
 
 
+def audio_rms(audio):
+    """Return a simple RMS level for a captured float32 waveform."""
+    if audio.size == 0:
+        return 0.0
+    return float(np.sqrt(np.mean(audio * audio)))
+
+
 def emit(text):
     """Send the transcribed text to the focused application."""
     if not text:
@@ -394,6 +402,10 @@ def main():
         print(" done.", flush=True)
         if held < MIN_SECONDS or audio.size == 0:
             print("  (too short, ignored)")
+            overlay.set_state("idle")
+            return
+        if audio_rms(audio) < MIN_SPEECH_RMS:
+            print("  (silence, ignored)")
             overlay.set_state("idle")
             return
         # Transcribe off the hook thread so the overlay stays responsive.
