@@ -14,3 +14,4 @@ numpy>=1.26,<3
 keyboard>=0.13.5
 mouse>=0.7.1
 pyperclip>=1.9.0
+PySide6-Essentials>=6.7,<7

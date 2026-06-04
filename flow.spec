@@ -13,7 +13,8 @@ datas, binaries, hiddenimports = [], [], []
 # Moonshine ships a compiled core + onnxruntime; numpy 2.x has C-extension
 # submodules the stock hook misses (numpy._core._exceptions etc). Collect all.
 for pkg in ("numpy", "moonshine_voice", "onnx_asr", "onnxruntime",
-            "llama_cpp", "huggingface_hub", "sounddevice", "_sounddevice_data"):
+            "llama_cpp", "huggingface_hub", "sounddevice", "_sounddevice_data",
+            "PySide6"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -27,7 +28,7 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
-    hiddenimports=hiddenimports + ["keyboard", "mouse", "pyperclip", "tkinter"],
+    hiddenimports=hiddenimports + ["keyboard", "mouse", "pyperclip"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

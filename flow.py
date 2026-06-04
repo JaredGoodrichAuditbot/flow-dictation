@@ -58,8 +58,9 @@ INPUT_DEVICE = None       # None = auto-detect mic; or set a sounddevice index/n
 PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
+MIN_SPEECH_RMS = 0.006    # ignore near-silent holds before calling the model
 
-# Selectable models, shown in the pill's right-click menu. Two engines:
+# Selectable models, shown in the overlay's right-click menu. Two engines:
 #   moonshine -> Moonshine ModelArch int (tiny/base/small/medium)
 #   parakeet  -> onnx-asr model name (NVIDIA Parakeet, most accurate; punctuated)
 # Each entry: key, menu label, engine, engine-specific parameter.
@@ -122,8 +123,9 @@ def binding_label(binding):
 class Recorder:
     """Captures microphone audio while the hotkey is held."""
 
-    def __init__(self, sample_rate):
+    def __init__(self, sample_rate, on_level=None):
         self.sample_rate = sample_rate
+        self.on_level = on_level
         self._frames = []
         self._stream = None
         self._lock = threading.Lock()
@@ -133,6 +135,12 @@ class Recorder:
             print(f"[audio] {status}", file=sys.stderr)
         with self._lock:
             self._frames.append(indata.copy())
+        if self.on_level is not None:
+            try:
+                rms = float(np.sqrt(np.mean(indata * indata)))
+                self.on_level(min(1.0, rms * 18.0))
+            except Exception:  # noqa: BLE001 - never break the audio callback
+                pass
 
     def _find_input_device(self):
         """Return a usable input device index, or None for sounddevice default.
@@ -229,6 +237,13 @@ def transcribe(engine, audio):
     return engine.transcribe(audio)
 
 
+def audio_rms(audio):
+    """Return a simple RMS level for a captured float32 waveform."""
+    if audio.size == 0:
+        return 0.0
+    return float(np.sqrt(np.mean(audio * audio)))
+
+
 def emit(text):
     """Send the transcribed text to the focused application."""
     if not text:
@@ -261,7 +276,7 @@ def main():
     cfg["hotkey"] = normalize_binding(cfg.get("hotkey"))
 
     overlay = Overlay()
-    recorder = Recorder(SAMPLE_RATE)
+    recorder = Recorder(SAMPLE_RATE, on_level=overlay.set_level)
     cleaner = TextCleaner()
     ready = threading.Event()
     ctx = {"model": None, "recording": False, "started_at": 0.0,
@@ -290,7 +305,7 @@ def main():
         ready.set()
         overlay.set_state("idle")
         print(f"\nReady [{ctx['model_key']}]. Hold [{binding_label(ctx['binding'])}] to dictate. "
-              f"Right-click the pill to change model.")
+              f"Right-click the line to change model.")
 
     def switch_model(model_key):
         if model_key == ctx["model_key"] and ready.is_set():
@@ -357,7 +372,7 @@ def main():
                     print(f"  ✎ {cleaned!r}")
                 text = cleaned
             emit(text)
-        except Exception as exc:  # noqa: BLE001 - never leave the pill stuck
+        except Exception as exc:  # noqa: BLE001 - never leave the overlay stuck
             print(f"  ! processing failed: {exc}")
         finally:
             overlay.set_state("idle")
@@ -367,6 +382,7 @@ def main():
             return
         print("\n● recording...", end="", flush=True)
         try:
+            overlay.set_level(0.0)
             recorder.start()
         except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
             print(f" mic error: {exc}")
@@ -382,9 +398,14 @@ def main():
         ctx["recording"] = False
         held = time.time() - ctx["started_at"]
         audio = recorder.stop()
+        overlay.set_level(0.0)
         print(" done.", flush=True)
         if held < MIN_SECONDS or audio.size == 0:
             print("  (too short, ignored)")
+            overlay.set_state("idle")
+            return
+        if audio_rms(audio) < MIN_SPEECH_RMS:
+            print("  (silence, ignored)")
             overlay.set_state("idle")
             return
         # Transcribe off the hook thread so the overlay stays responsive.
