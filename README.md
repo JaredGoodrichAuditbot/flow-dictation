@@ -44,16 +44,14 @@ desktop icon, and an uninstaller in *Add/Remove Programs*).
 
 ## Models
 
-All models run on-device (CPU, no GPU). Switch live via the pill's right-click
+All models run on-device (CPU, no GPU). Switch live via the line's right-click
 menu — two engines are available:
 
-| Model            | Engine    | Speed   | Accuracy                         |
-|------------------|-----------|---------|----------------------------------|
-| Moonshine Tiny   | Moonshine | fastest | lowest                           |
-| Moonshine Base   | Moonshine | fast    | good                             |
-| Moonshine Small  | Moonshine | slower  | higher                           |
-| Moonshine Medium | Moonshine | slow    | high                             |
-| **Parakeet**     | onnx-asr  | slower  | **highest** (6.05% WER, default) |
+| Menu option           | Engine    | Speed   | Accuracy                         |
+|-----------------------|-----------|---------|----------------------------------|
+| **Most intelligent**  | onnx-asr  | slower  | **highest** (6.05% WER, default) |
+| Quickest              | Moonshine | fastest | lowest                           |
+| Medium                | Moonshine | slow    | high                             |
 
 - **Moonshine** ([repo](https://github.com/moonshine-ai/moonshine)) — small, very
   fast, great on weak CPUs.
@@ -117,7 +115,7 @@ Edit the config block near the top of [`flow.py`](flow.py):
 | `LANGUAGE`           | Moonshine language code (`"en"`, `"es"`, `"ja"`, …).   |
 | `PASTE_OUTPUT`       | `True` = paste via clipboard; `False` = type keystrokes. |
 | `ADD_TRAILING_SPACE` | Append a space after each dictation.                   |
-| `DEFAULT_MODEL`      | Model on first launch (`"tiny"`/`"base"`/`"small"`/`"medium"`/`"parakeet"`). |
+| `DEFAULT_MODEL`      | Model on first launch (`"parakeet"`/`"tiny"`/`"medium"`). |
 
 Runtime choices for model, hotkey, and text cleanup are saved to
 `%LOCALAPPDATA%\Flow\config.json`.

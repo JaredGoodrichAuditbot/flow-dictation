@@ -65,14 +65,12 @@ MIN_SPEECH_RMS = 0.006    # ignore near-silent holds before calling the model
 #   parakeet  -> onnx-asr model name (NVIDIA Parakeet, most accurate; punctuated)
 # Each entry: key, menu label, engine, engine-specific parameter.
 MODELS = [
-    ("tiny",     "Moonshine Tiny  -  fastest",   "moonshine", 0),
-    ("base",     "Moonshine Base",               "moonshine", 1),
-    ("small",    "Moonshine Small",              "moonshine", 4),
-    ("medium",   "Moonshine Medium",             "moonshine", 5),
-    ("parakeet", "Parakeet  -  most accurate",   "parakeet",  "nemo-parakeet-tdt-0.6b-v2"),
+    ("parakeet", "Most intelligent", "parakeet",  "nemo-parakeet-tdt-0.6b-v2"),
+    ("tiny",     "Quickest",         "moonshine", 0),
+    ("medium",   "Medium",           "moonshine", 5),
 ]
 _SPEC_BY_KEY = {k: {"label": l, "engine": e, "param": p} for (k, l, e, p) in MODELS}
-SAFE_FALLBACK = "base"    # always-available light model if a choice fails to load
+SAFE_FALLBACK = "tiny"    # always-available light model if a choice fails to load
 DEFAULT_MODEL = "parakeet"  # most accurate out of the box; pick a faster one in the menu
 
 # -------------------------------------------------------------------------- #
