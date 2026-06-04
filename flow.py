@@ -225,7 +225,7 @@ def main():
         threading.Thread(target=_load, args=(model_key,), daemon=True).start()
 
     overlay.set_menu(
-        options=[(k, lbl) for (k, lbl, _a) in MODELS],
+        options=[(k, lbl) for (k, lbl, _e, _p) in MODELS],
         on_select=switch_model,
         current=cfg["model"],
         on_quit=lambda: overlay.root.destroy(),
