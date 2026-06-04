@@ -279,7 +279,7 @@ class _OverlayWidget(QWidget):
 
 
 class Overlay:
-    def __init__(self, width=124, height=42):
+    def __init__(self, width=158, height=42):
         self.app = QApplication.instance() or QApplication(sys.argv[:1])
         self.widget = _OverlayWidget(width, height)
         self.root = _RootShim(self.widget)
