@@ -27,7 +27,7 @@ REM We never use "activate" or a bare "pip" - always the venv python by path.
 set "VENV_PY=venv\Scripts\python.exe"
 
 if not exist "%VENV_PY%" goto :make_venv
-"%VENV_PY%" -c "import moonshine_voice, onnx_asr, llama_cpp, numpy, sounddevice, keyboard, pyperclip" >nul 2>nul
+"%VENV_PY%" -c "import onnx_asr, llama_cpp, numpy, sounddevice, keyboard, pyperclip" >nul 2>nul
 if not errorlevel 1 goto :run
 echo Existing environment is broken - rebuilding it...
 rmdir /s /q venv

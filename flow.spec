@@ -10,9 +10,9 @@ from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 datas, binaries, hiddenimports = [], [], []
 
 # Packages with native libs / data files PyInstaller can't infer on its own.
-# Moonshine ships a compiled core + onnxruntime; numpy 2.x has C-extension
-# submodules the stock hook misses (numpy._core._exceptions etc). Collect all.
-for pkg in ("numpy", "moonshine_voice", "onnx_asr", "onnxruntime",
+# numpy 2.x has C-extension submodules the stock hook misses
+# (numpy._core._exceptions etc). Collect all.
+for pkg in ("numpy", "onnx_asr", "onnxruntime",
             "llama_cpp", "huggingface_hub", "sounddevice", "_sounddevice_data",
             "PySide6"):
     try:

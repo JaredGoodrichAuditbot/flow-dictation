@@ -2,7 +2,7 @@
 Personal push-to-talk dictation for Windows.
 
 Hold the hotkey (Right Ctrl by default), speak, release.
-The audio is transcribed locally with Moonshine and pasted
+The audio is transcribed locally with Parakeet and pasted
 wherever your text cursor is.
 
 Runs on CPU - no GPU, no CUDA. Fully offline once the model is downloaded.
@@ -13,6 +13,7 @@ work from a real Windows process.
 """
 
 import os
+import re
 import sys
 import time
 import threading
@@ -49,31 +50,35 @@ import pyperclip
 from overlay import Overlay
 from config import load_config, save_config
 from cleaner import TextCleaner
+from corrections import CorrectionStore, LearningSession
 
 # ----------------------------- config ------------------------------------- #
 HOTKEY = "right ctrl"     # default hold-to-record key
-LANGUAGE = "en"           # Moonshine language code (en, es, ja, ko, zh, ...)
 SAMPLE_RATE = 16000       # mic capture rate (16 kHz mono)
 INPUT_DEVICE = None       # None = auto-detect mic; or set a sounddevice index/name
 PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
 MIN_SPEECH_RMS = 0.006    # ignore near-silent holds before calling the model
+WAKE_WORD_ENABLED = True  # listen for "Jarvis" without holding the hotkey
+WAKE_WORD = "jarvis"
+WAKE_WORD_VARIANTS = ("jarvis", "javis", "jarves", "jervis")
+WAKE_STOP_WORD = "over"
+WAKE_STOP_WORD_VARIANTS = ("over", "ova", "ober", "overr")
+WAKE_LISTEN_SECONDS = 2.0
+WAKE_PROBE_PAUSE_SECONDS = 0.4
+WAKE_COMMAND_CHECK_SECONDS = 0.8
+WAKE_DETECT_WINDOW_SECONDS = 3.0
+WAKE_STOP_GRACE_SECONDS = 0.5
 
-# Selectable models, shown in the overlay's right-click menu. Two engines:
-#   moonshine -> Moonshine ModelArch int (tiny/base/small/medium)
-#   parakeet  -> onnx-asr model name (NVIDIA Parakeet, most accurate; punctuated)
-# Each entry: key, menu label, engine, engine-specific parameter.
+# Speech model shown in the overlay's right-click menu.
+# Each entry: key, menu label, onnx-asr model name.
 MODELS = [
-    ("tiny",     "Moonshine Tiny  -  fastest",   "moonshine", 0),
-    ("base",     "Moonshine Base",               "moonshine", 1),
-    ("small",    "Moonshine Small",              "moonshine", 4),
-    ("medium",   "Moonshine Medium",             "moonshine", 5),
-    ("parakeet", "Parakeet  -  most accurate",   "parakeet",  "nemo-parakeet-tdt-0.6b-v2"),
+    ("parakeet", "Parakeet", "nemo-parakeet-tdt-0.6b-v2"),
 ]
-_SPEC_BY_KEY = {k: {"label": l, "engine": e, "param": p} for (k, l, e, p) in MODELS}
-SAFE_FALLBACK = "base"    # always-available light model if a choice fails to load
-DEFAULT_MODEL = "parakeet"  # most accurate out of the box; pick a faster one in the menu
+_SPEC_BY_KEY = {k: {"label": l, "param": p} for (k, l, p) in MODELS}
+SAFE_FALLBACK = "parakeet"
+DEFAULT_MODEL = "parakeet"
 
 # -------------------------------------------------------------------------- #
 
@@ -118,6 +123,35 @@ def binding_label(binding):
         }
         return mouse_aliases.get(name, f"Mouse {name.replace('_', ' ').title()}")
     return aliases.get(name, name.replace("_", " ").title())
+
+
+def key_binding_matches(binding, event_name):
+    binding = normalize_binding(binding)
+    kind, name = binding.split(":", 1)
+    if kind != "key" or not event_name:
+        return False
+    event_name = event_name.strip().lower()
+    name = name.strip().lower()
+    if name == event_name:
+        return True
+    ctrl_names = {"ctrl", "control", "left ctrl", "right ctrl",
+                  "left control", "right control"}
+    if name in ctrl_names and event_name in ctrl_names:
+        return True
+    return False
+
+
+def key_poll_names(binding):
+    binding = normalize_binding(binding)
+    kind, name = binding.split(":", 1)
+    if kind != "key":
+        return []
+    name = name.strip().lower()
+    ctrl_names = {"ctrl", "control", "left ctrl", "right ctrl",
+                  "left control", "right control"}
+    if name in ctrl_names:
+        return ["right ctrl", "ctrl", "left ctrl"]
+    return [name]
 
 
 class Recorder:
@@ -168,6 +202,8 @@ class Recorder:
         return None
 
     def start(self):
+        if self._stream is not None:
+            self.stop()
         with self._lock:
             self._frames = []
         self._stream = sd.InputStream(
@@ -190,24 +226,26 @@ class Recorder:
                 return np.empty(0, dtype=np.float32)
             return np.concatenate(self._frames, axis=0).flatten()
 
+    def snapshot(self, max_seconds=None):
+        with self._lock:
+            if not self._frames:
+                return np.empty(0, dtype=np.float32)
+            audio = np.concatenate(self._frames, axis=0).flatten()
+        if max_seconds is not None:
+            max_samples = int(max_seconds * self.sample_rate)
+            if audio.size > max_samples:
+                audio = audio[-max_samples:]
+        return audio
+
 
 class Engine:
     """Wraps a loaded speech model so callers don't care which engine it is."""
 
-    def __init__(self, kind, model):
-        self.kind = kind
+    def __init__(self, model):
         self.model = model
 
     def transcribe(self, audio):
         """Return text for a float32 mono 16 kHz waveform."""
-        if self.kind == "moonshine":
-            # Moonshine's offline API expects a plain list of float samples.
-            samples = audio.astype(np.float32).tolist()
-            transcript = self.model.transcribe_without_streaming(
-                samples, sample_rate=SAMPLE_RATE, flags=0
-            )
-            return " ".join(line.text for line in transcript.lines).strip()
-        # parakeet / onnx-asr: numpy float32 in, punctuated string out
         text = self.model.recognize(
             audio.astype(np.float32), sample_rate=SAMPLE_RATE
         )
@@ -215,19 +253,12 @@ class Engine:
 
 
 def load_model(model_key):
-    """Download (first use) and load the chosen model, whichever engine it uses."""
+    """Download (first use) and load the Parakeet speech model."""
     spec = _SPEC_BY_KEY.get(model_key, _SPEC_BY_KEY[SAFE_FALLBACK])
     print(f"Loading '{spec['label']}' (downloads on first use)...")
-    if spec["engine"] == "moonshine":
-        from moonshine_voice import Transcriber, get_model_for_language
-        model_path, model_arch = get_model_for_language(LANGUAGE, spec["param"])
-        engine = Engine("moonshine", Transcriber(model_path=model_path,
-                                                 model_arch=model_arch))
-    else:  # parakeet via onnx-asr
-        import onnx_asr
-        # int8 keeps the download ~600 MB and stays fast on CPU.
-        engine = Engine("parakeet",
-                        onnx_asr.load_model(spec["param"], quantization="int8"))
+    import onnx_asr
+    # int8 keeps the download ~600 MB and stays fast on CPU.
+    engine = Engine(onnx_asr.load_model(spec["param"], quantization="int8"))
     print("Model ready.")
     return engine
 
@@ -244,10 +275,90 @@ def audio_rms(audio):
     return float(np.sqrt(np.mean(audio * audio)))
 
 
+def _word_tokens(text):
+    return re.findall(r"[a-z]+", (text or "").lower())
+
+
+def _edit_distance_at_most(left, right, limit):
+    if abs(len(left) - len(right)) > limit:
+        return False
+    previous = list(range(len(right) + 1))
+    for i, left_char in enumerate(left, 1):
+        current = [i]
+        row_min = i
+        for j, right_char in enumerate(right, 1):
+            cost = 0 if left_char == right_char else 1
+            value = min(
+                previous[j] + 1,
+                current[j - 1] + 1,
+                previous[j - 1] + cost,
+            )
+            current.append(value)
+            row_min = min(row_min, value)
+        if row_min > limit:
+            return False
+        previous = current
+    return previous[-1] <= limit
+
+
+def _sounds_like_wake_word(token):
+    if token in WAKE_WORD_VARIANTS:
+        return True
+    if len(token) < 4 or len(token) > 8 or not token.startswith("j"):
+        return False
+    if not token.endswith(("vis", "ves", "vus", "viss")):
+        return False
+    return _edit_distance_at_most(token, WAKE_WORD, 2)
+
+
+def _wake_word_heard(text):
+    tokens = _word_tokens(text)
+    for token in tokens:
+        if _sounds_like_wake_word(token):
+            return True
+    for first, second in zip(tokens, tokens[1:]):
+        if _sounds_like_wake_word(first + second):
+            return True
+    return False
+
+
+def _sounds_like_stop_word(token):
+    if token in WAKE_STOP_WORD_VARIANTS:
+        return True
+    if len(token) < 3 or len(token) > 6:
+        return False
+    return _edit_distance_at_most(token, WAKE_STOP_WORD, 1)
+
+
+def _stop_word_heard(text):
+    return any(_sounds_like_stop_word(token) for token in _word_tokens(text))
+
+
+def _strip_wake_markers(text):
+    """Remove the spoken wake and stop markers from a voice-command transcript."""
+    text = text or ""
+    tokens = _word_tokens(text)
+    if tokens and _sounds_like_wake_word(tokens[0]):
+        text = re.sub(r"^\s*[A-Za-z]+\b[\s,.:;!?-]*", "", text, count=1)
+    elif len(tokens) >= 2 and _sounds_like_wake_word(tokens[0] + tokens[1]):
+        text = re.sub(r"^\s*[A-Za-z]+\s+[A-Za-z]+\b[\s,.:;!?-]*", "",
+                      text, count=1)
+    while True:
+        before = text
+        words = "|".join(re.escape(word) for word in WAKE_STOP_WORD_VARIANTS)
+        text = re.sub(rf"[\s,.:;!?-]*\b(?:{words})\b[\s,.:;!?-]*$",
+                      "", text, flags=re.IGNORECASE)
+        tokens = _word_tokens(text)
+        if tokens and _sounds_like_stop_word(tokens[-1]):
+            text = re.sub(r"[\s,.:;!?-]*[A-Za-z]+\b[\s,.:;!?-]*$", "", text)
+        if text == before:
+            break
+    return text.strip()
+
 def emit(text):
     """Send the transcribed text to the focused application."""
     if not text:
-        return
+        return ""
     if ADD_TRAILING_SPACE:
         text += " "
     if PASTE_OUTPUT:
@@ -260,6 +371,7 @@ def emit(text):
             pyperclip.copy(previous)
     else:
         keyboard.write(text, delay=0.005)
+    return text
 
 
 def _safe_clipboard_read():
@@ -278,24 +390,34 @@ def main():
     overlay = Overlay()
     recorder = Recorder(SAMPLE_RATE, on_level=overlay.set_level)
     cleaner = TextCleaner()
+    correction_store = CorrectionStore()
     ready = threading.Event()
+    model_load_lock = threading.Lock()
+    recording_lock = threading.RLock()
+    transcription_lock = threading.Lock()
     ctx = {"model": None, "recording": False, "started_at": 0.0,
            "model_key": cfg["model"], "binding": cfg["hotkey"],
-           "capturing_hotkey": False}
+           "capturing_hotkey": False, "learning_session": None,
+           "processing": False, "wake_recording": False, "wake_probe": False,
+           "wake_probe_cancelled": False,
+           "hotkey_pressed": False}
+    shutdown = threading.Event()
 
     # (Re)load a model on a worker thread so the overlay can animate "Loading...".
     def _load(model_key):
         ready.clear()
         overlay.set_state("loading")
         try:
-            ctx["model"] = load_model(model_key)
+            with model_load_lock:
+                ctx["model"] = load_model(model_key)
             ctx["model_key"] = model_key
         except Exception as exc:  # noqa: BLE001 - fall back to a safe model
             print(f"  ! failed to load '{model_key}': {exc}")
             if model_key != SAFE_FALLBACK:
                 print(f"  falling back to '{SAFE_FALLBACK}'")
                 try:
-                    ctx["model"] = load_model(SAFE_FALLBACK)
+                    with model_load_lock:
+                        ctx["model"] = load_model(SAFE_FALLBACK)
                     ctx["model_key"] = SAFE_FALLBACK
                     cfg["model"] = SAFE_FALLBACK
                     save_config(cfg)
@@ -305,7 +427,7 @@ def main():
         ready.set()
         overlay.set_state("idle")
         print(f"\nReady [{ctx['model_key']}]. Hold [{binding_label(ctx['binding'])}] to dictate. "
-              f"Right-click the line to change model.")
+              f"Right-click the line for settings.")
 
     def switch_model(model_key):
         if model_key == ctx["model_key"] and ready.is_set():
@@ -320,7 +442,65 @@ def main():
         print(f"Text cleanup {'ON' if enabled else 'OFF'}.")
         if enabled and not cleaner.ready:
             # Preload in the background so the first dictation isn't slow.
-            threading.Thread(target=cleaner.load, daemon=True).start()
+            threading.Thread(target=load_cleaner, daemon=True).start()
+
+    def load_cleaner():
+        with model_load_lock:
+            cleaner.load()
+
+    def finish_learning(expected_session=None):
+        session = ctx.get("learning_session")
+        if session is None:
+            return
+        if expected_session is not None and session is not expected_session:
+            return
+        ctx["learning_session"] = None
+        pairs = session.finish()
+        if pairs and correction_store.record_pairs(
+            pairs, model=session.model, cleanup=session.cleanup
+        ):
+            learned = ", ".join(f"{p['source']} -> {p['target']}" for p in pairs)
+            print(f"  learned correction: {learned}")
+
+    def maybe_finish_expired_learning():
+        session = ctx.get("learning_session")
+        if session is not None and session.expired():
+            finish_learning()
+
+    def abandon_learning():
+        session = ctx.get("learning_session")
+        if session is not None:
+            session.abandon()
+            finish_learning()
+
+    def start_learning(emitted_text):
+        finish_learning()
+        if not cfg.get("learn_from_edits") or not emitted_text:
+            return
+        session = LearningSession(
+            emitted_text,
+            model=ctx["model_key"],
+            cleanup=bool(cfg.get("cleanup")),
+        )
+        ctx["learning_session"] = session
+        timer = threading.Timer(
+            session.window_seconds,
+            lambda: finish_learning(expected_session=session),
+        )
+        timer.daemon = True
+        timer.start()
+
+    def toggle_learn_from_edits(enabled):
+        cfg["learn_from_edits"] = bool(enabled)
+        save_config(cfg)
+        if not enabled:
+            finish_learning()
+        print(f"Learn from edits {'ON' if enabled else 'OFF'}.")
+
+    def quit_flow():
+        shutdown.set()
+        finish_learning()
+        overlay.root.destroy()
 
     def start_hotkey_capture():
         if ctx["recording"]:
@@ -334,6 +514,7 @@ def main():
             return
         binding = normalize_binding(binding)
         ctx["binding"] = binding
+        ctx["hotkey_pressed"] = False
         cfg["hotkey"] = binding
         save_config(cfg)
         overlay.set_hotkey(binding, binding_label(binding))
@@ -341,83 +522,264 @@ def main():
         print(f"Push-to-talk changed to {binding_label(binding)}.")
 
     overlay.set_menu(
-        options=[(k, lbl) for (k, lbl, _e, _p) in MODELS],
+        options=[(k, lbl) for (k, lbl, _p) in MODELS],
         on_select=switch_model,
         current=cfg["model"],
-        on_quit=lambda: overlay.root.destroy(),
+        on_quit=quit_flow,
         cleanup=bool(cfg.get("cleanup")),
         on_cleanup_toggle=toggle_cleanup,
+        learn_from_edits=bool(cfg.get("learn_from_edits")),
+        on_learn_from_edits_toggle=toggle_learn_from_edits,
         on_hotkey_capture=start_hotkey_capture,
     )
     overlay.set_hotkey(ctx["binding"], binding_label(ctx["binding"]))
     threading.Thread(target=_load, args=(cfg["model"],), daemon=True).start()
     if cfg.get("cleanup"):
-        threading.Thread(target=cleaner.load, daemon=True).start()
+        threading.Thread(target=load_cleaner, daemon=True).start()
 
-    def _process(audio):
+    def _process(audio, voice_command=False):
+        ctx["processing"] = True
         overlay.set_state("transcribing")
         try:
             t0 = time.time()
-            text = transcribe(ctx["model"], audio)
+            with transcription_lock:
+                text = transcribe(ctx["model"], audio)
             dt = time.time() - t0
+            if voice_command:
+                text = _strip_wake_markers(text)
             if not text:
                 print("  (no speech detected)")
                 return
-            print(f"  → {text!r}  ({dt:.1f}s)")
+            print(f"  -> {text!r}  ({dt:.1f}s)")
+            corrected = correction_store.apply(text)
+            if corrected != text:
+                print(f"  learned -> {corrected!r}")
+                text = corrected
             if cfg.get("cleanup"):
                 if not cleaner.ready:
                     overlay.set_state("loading")
-                cleaned = cleaner.clean(text)
+                    load_cleaner()
+                cleaned = cleaner.clean(text, corrections=correction_store.preferred_pairs())
                 if cleaned != text:
-                    print(f"  ✎ {cleaned!r}")
+                    print(f"  cleaned -> {cleaned!r}")
                 text = cleaned
-            emit(text)
+                corrected = correction_store.apply(text)
+                if corrected != text:
+                    print(f"  learned -> {corrected!r}")
+                    text = corrected
+            overlay.set_state("pasting")
+            emitted = emit(text)
+            time.sleep(0.12)
+            start_learning(emitted)
         except Exception as exc:  # noqa: BLE001 - never leave the overlay stuck
             print(f"  ! processing failed: {exc}")
         finally:
+            ctx["processing"] = False
             overlay.set_state("idle")
 
-    def start_recording():
-        if ctx["recording"]:
-            return
-        print("\n● recording...", end="", flush=True)
+    def _hotkey_pressed():
+        names = key_poll_names(ctx["binding"])
+        if not names:
+            return False
         try:
-            overlay.set_level(0.0)
-            recorder.start()
-        except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
-            print(f" mic error: {exc}")
-            overlay.set_state("idle")
-            return
-        ctx["recording"] = True
-        ctx["started_at"] = time.time()
-        overlay.set_state("listening")
+            return any(keyboard.is_pressed(name) for name in names)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! hotkey state check failed: {exc}")
+            return bool(ctx.get("hotkey_pressed"))
 
-    def stop_recording():
-        if not ctx["recording"]:
-            return
-        ctx["recording"] = False
-        held = time.time() - ctx["started_at"]
-        audio = recorder.stop()
+    def start_recording(wake_recording=False):
+        with recording_lock:
+            if ctx["recording"]:
+                return True
+            if wake_recording and (ctx.get("hotkey_pressed") or _hotkey_pressed()):
+                return False
+            if ctx["wake_probe"]:
+                ctx["wake_probe_cancelled"] = True
+                try:
+                    sd.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                deadline = time.time() + 1.5
+                while ctx["wake_probe"] and time.time() < deadline:
+                    time.sleep(0.02)
+                if ctx["wake_probe"]:
+                    print("  ! recording delayed: wake probe still active")
+                    return False
+            finish_learning()
+            print("\nrecording...", end="", flush=True)
+            ctx["recording"] = True
+            ctx["wake_recording"] = bool(wake_recording)
+            ctx["started_at"] = time.time()
+            try:
+                overlay.set_level(0.0)
+                recorder.start()
+            except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
+                ctx["recording"] = False
+                ctx["wake_recording"] = False
+                ctx["started_at"] = 0.0
+                print(f" mic error: {exc}")
+                overlay.set_state("idle")
+                return False
+            overlay.set_state("listening")
+            return True
+
+    def stop_recording(process=True, voice_command=False):
+        with recording_lock:
+            if not ctx["recording"]:
+                return np.empty(0, dtype=np.float32)
+            ctx["recording"] = False
+            ctx["wake_recording"] = False
+            held = time.time() - ctx["started_at"]
+            ctx["started_at"] = 0.0
+            audio = recorder.stop()
         overlay.set_level(0.0)
         print(" done.", flush=True)
         if held < MIN_SECONDS or audio.size == 0:
             print("  (too short, ignored)")
             overlay.set_state("idle")
-            return
+            return audio
         if audio_rms(audio) < MIN_SPEECH_RMS:
             print("  (silence, ignored)")
             overlay.set_state("idle")
-            return
+            return audio
+        if not process:
+            return audio
         # Transcribe off the hook thread so the overlay stays responsive.
-        threading.Thread(target=_process, args=(audio,), daemon=True).start()
+        threading.Thread(target=_process, args=(audio, voice_command), daemon=True).start()
+        return audio
+
+    def _record_probe(seconds):
+        device = recorder._find_input_device()
+        frames = int(seconds * SAMPLE_RATE)
+        audio = sd.rec(frames, samplerate=SAMPLE_RATE, channels=1,
+                       dtype="float32", device=device)
+        sd.wait()
+        return audio.flatten()
+
+    def _wake_command_until_over():
+        if ctx["recording"] or ctx["processing"] or _hotkey_pressed():
+            return
+        print(f"\n{WAKE_WORD.title()} heard. Say '{WAKE_STOP_WORD}' when done.")
+        if not start_recording(wake_recording=True):
+            return
+        while ctx["recording"] and not shutdown.is_set():
+            time.sleep(WAKE_COMMAND_CHECK_SECONDS)
+            recent = recorder.snapshot(WAKE_DETECT_WINDOW_SECONDS)
+            if recent.size == 0:
+                continue
+            try:
+                with transcription_lock:
+                    partial = transcribe(ctx["model"], recent)
+            except Exception as exc:  # noqa: BLE001
+                print(f"  ! wake command check failed: {exc}")
+                continue
+            if _stop_word_heard(partial):
+                time.sleep(WAKE_STOP_GRACE_SECONDS)
+                audio = stop_recording(process=False)
+                if audio.size:
+                    threading.Thread(
+                        target=_process, args=(audio, True), daemon=True
+                    ).start()
+                return
+
+    def wake_word_loop():
+        if not cfg.get("wake_word", WAKE_WORD_ENABLED):
+            return
+        while not ready.is_set() and not shutdown.is_set():
+            time.sleep(0.2)
+        if shutdown.is_set():
+            return
+        print(f"Wake word ON. Say '{WAKE_WORD.title()}' to start, "
+              f"then '{WAKE_STOP_WORD}' to finish.")
+        while not shutdown.is_set():
+            if (not ready.is_set() or ctx["recording"] or ctx["processing"]
+                    or ctx["capturing_hotkey"]):
+                time.sleep(0.2)
+                continue
+            if _hotkey_pressed():
+                ctx["hotkey_pressed"] = True
+                time.sleep(0.05)
+                continue
+            try:
+                ctx["wake_probe"] = True
+                ctx["wake_probe_cancelled"] = False
+                audio = _record_probe(WAKE_LISTEN_SECONDS)
+                cancelled = ctx["wake_probe_cancelled"]
+                ctx["wake_probe"] = False
+                if (cancelled or shutdown.is_set() or ctx["recording"]
+                        or ctx["processing"] or _hotkey_pressed()):
+                    continue
+                with transcription_lock:
+                    heard = transcribe(ctx["model"], audio)
+                if _wake_word_heard(heard):
+                    _wake_command_until_over()
+                time.sleep(WAKE_PROBE_PAUSE_SECONDS)
+            except Exception as exc:  # noqa: BLE001
+                ctx["wake_probe"] = False
+                if ctx["wake_probe_cancelled"]:
+                    continue
+                print(f"  ! wake listener failed: {exc}")
+                time.sleep(1.0)
+
+    def hotkey_poll_loop():
+        last_pressed = False
+        last_names = []
+        while not shutdown.is_set():
+            names = key_poll_names(ctx["binding"])
+            if names != last_names:
+                last_names = names
+                print(f"Hotkey poll ON for {binding_label(ctx['binding'])}: "
+                      f"{', '.join(names) if names else 'none'}.")
+            if not names or ctx["capturing_hotkey"] or ctx["wake_recording"]:
+                ctx["hotkey_pressed"] = False
+                last_pressed = False
+                time.sleep(0.05)
+                continue
+            pressed = False
+            for name in names:
+                try:
+                    pressed = pressed or keyboard.is_pressed(name)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  ! hotkey poll failed for {name}: {exc}")
+                    time.sleep(0.25)
+            ctx["hotkey_pressed"] = pressed
+            if pressed and not ctx["recording"]:
+                if ready.is_set():
+                    if not last_pressed:
+                        print(f"hotkey down ({binding_label(ctx['binding'])})")
+                    started = start_recording()
+                    if not started:
+                        last_pressed = False
+                        time.sleep(0.05)
+                        continue
+            elif not pressed and last_pressed and ctx["recording"] and not ctx["wake_recording"]:
+                print(f"hotkey up ({binding_label(ctx['binding'])})")
+                stop_recording()
+            last_pressed = pressed
+            time.sleep(0.02)
 
     def on_key_event(event):
+        maybe_finish_expired_learning()
         if ctx["capturing_hotkey"]:
             if event.event_type == "down":
                 ctx["capturing_hotkey"] = False
                 switch_binding(f"key:{event.name}")
             return
-        if ctx["binding"] != f"key:{event.name}" or not ready.is_set():
+        session = ctx.get("learning_session")
+        if session is not None and event.event_type == "down":
+            if keyboard.is_pressed("ctrl") and event.name == "v":
+                session.handle_paste(_safe_clipboard_read())
+            elif keyboard.is_pressed("ctrl") or keyboard.is_pressed("alt"):
+                abandon_learning()
+            else:
+                session.handle_key(event.name, shifted=keyboard.is_pressed("shift"))
+                if session.abandoned:
+                    finish_learning()
+        if ctx["wake_recording"]:
+            return
+        if key_poll_names(ctx["binding"]):
+            return
+        if not key_binding_matches(ctx["binding"], event.name) or not ready.is_set():
             return
         if event.event_type == "down" and not ctx["recording"]:
             start_recording()
@@ -425,6 +787,7 @@ def main():
             stop_recording()
 
     def on_mouse_event(event):
+        maybe_finish_expired_learning()
         if not hasattr(event, "button") or not hasattr(event, "event_type"):
             return
         binding = f"mouse:{event.button}"
@@ -432,6 +795,12 @@ def main():
             if event.event_type == "down":
                 ctx["capturing_hotkey"] = False
                 switch_binding(binding)
+            return
+        if ctx.get("learning_session") is not None and event.event_type == "down":
+            if ctx["binding"] != binding:
+                abandon_learning()
+                return
+        if ctx["wake_recording"]:
             return
         if ctx["binding"] != binding or not ready.is_set():
             return
@@ -442,6 +811,8 @@ def main():
 
     keyboard.hook(on_key_event)
     mouse.hook(on_mouse_event)
+    threading.Thread(target=hotkey_poll_loop, daemon=True).start()
+    threading.Thread(target=wake_word_loop, daemon=True).start()
     overlay.mainloop()  # blocks on the main thread; Ctrl+C exits
 
 

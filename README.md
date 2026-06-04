@@ -5,13 +5,11 @@ wherever your cursor is. Works in any app (Notepad, browser, Slack, VS Code, …
 
 - **Push-to-talk:** hold **Right Ctrl** by default, speak, release. Text pastes at the cursor.
 - **On-device & private:** transcription runs locally with
-  [Moonshine](https://github.com/moonshine-ai/moonshine). Fully offline after the
+  NVIDIA Parakeet via [onnx-asr](https://github.com/istupakov/onnx-asr). Fully offline after the
   first model download. No cloud, no API keys.
 - **CPU only:** no GPU or CUDA required — runs on any Windows PC.
 - **Floating status pill:** a small always-on-top indicator shows
-  *Listening / Transcribing*, and lets you switch models or quit.
-- **Pick your model:** Tiny → Medium, trading speed for accuracy. Your choice is
-  remembered.
+  *Listening / Transcribing*, and lets you change settings or quit.
 
 > Built to run as a normal installed Windows app, and small enough to share with
 > friends.
@@ -36,31 +34,20 @@ desktop icon, and an uninstaller in *Add/Remove Programs*).
 
 - Click into any text box, **hold Right Ctrl** by default, speak, then **release**. The
   text appears at your cursor.
-- **Right-click the floating pill** to change the speech model, set a
-  push-to-talk key or mouse button by pressing it, toggle text cleanup, or quit.
+- **Right-click the floating pill** to set a
+  push-to-talk key or mouse button by pressing it, toggle text cleanup, toggle
+  edit learning, or quit.
 - First launch downloads the model once (then it works offline).
 
 ---
 
-## Models
+## Model
 
-All models run on-device (CPU, no GPU). Switch live via the pill's right-click
-menu — two engines are available:
-
-| Model            | Engine    | Speed   | Accuracy                         |
-|------------------|-----------|---------|----------------------------------|
-| Moonshine Tiny   | Moonshine | fastest | lowest                           |
-| Moonshine Base   | Moonshine | fast    | good                             |
-| Moonshine Small  | Moonshine | slower  | higher                           |
-| Moonshine Medium | Moonshine | slow    | high                             |
-| **Parakeet**     | onnx-asr  | slower  | **highest** (6.05% WER, default) |
-
-- **Moonshine** ([repo](https://github.com/moonshine-ai/moonshine)) — small, very
-  fast, great on weak CPUs.
-- **Parakeet** — NVIDIA [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
-  run via [onnx-asr](https://github.com/istupakov/onnx-asr) (no PyTorch/NeMo). Tops
-  the Open ASR leaderboard and adds automatic punctuation/capitalization. Larger
-  first-run download (~600 MB, int8) and a bit slower, but the most accurate.
+Flow uses one speech model: NVIDIA
+[Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), run via
+[onnx-asr](https://github.com/istupakov/onnx-asr) (no PyTorch/NeMo). It runs
+locally on CPU, adds automatic punctuation/capitalization, and downloads once on
+first launch (~600 MB, int8).
 
 Your selection is saved to `%LOCALAPPDATA%\Flow\config.json`.
 
@@ -76,6 +63,18 @@ CPU via [llama-cpp-python](https://github.com/abetlen/llama-cpp-python)):
 
 Off by default. When enabled, it downloads the model once, then adds ~1-2 s per
 dictation. Fully offline.
+
+## Learn from edits
+
+Right-click the pill and tick **Learn from edits** to let Flow remember immediate
+corrections you make after dictated text is pasted. This is opt-in and local
+only: learned pairs are stored in `%LOCALAPPDATA%\Flow\corrections.json`.
+
+Flow watches supported keystrokes for about 20 seconds after output. If it can
+confidently infer a word or phrase correction, it records only that replacement
+pair and timestamps, not surrounding document content. Confirmed corrections are
+applied to future dictations, and text cleanup receives them as preferred
+spellings/phrases when cleanup is enabled.
 
 ---
 
@@ -114,10 +113,9 @@ Edit the config block near the top of [`flow.py`](flow.py):
 | Setting              | Description                                             |
 |----------------------|--------------------------------------------------------|
 | `HOTKEY`             | Default push-to-talk key if no saved setting exists.   |
-| `LANGUAGE`           | Moonshine language code (`"en"`, `"es"`, `"ja"`, …).   |
 | `PASTE_OUTPUT`       | `True` = paste via clipboard; `False` = type keystrokes. |
 | `ADD_TRAILING_SPACE` | Append a space after each dictation.                   |
-| `DEFAULT_MODEL`      | Model on first launch (`"tiny"`/`"base"`/`"small"`/`"medium"`/`"parakeet"`). |
+| `DEFAULT_MODEL`      | Speech model key. Currently only `"parakeet"`.         |
 
 Runtime choices for model, hotkey, and text cleanup are saved to
 `%LOCALAPPDATA%\Flow\config.json`.
@@ -127,7 +125,7 @@ Runtime choices for model, hotkey, and text cleanup are saved to
 ## How it works
 
 ```
-Right Ctrl held ──► mic capture (sounddevice) ──► Moonshine transcribe
+Right Ctrl held ──► mic capture (sounddevice) ──► Parakeet transcribe
                                                         │
    paste at cursor ◄── clipboard + Ctrl+V (keyboard) ◄──┘
 ```

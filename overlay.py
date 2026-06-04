@@ -32,8 +32,12 @@ _THEME = {
         "glow": QColor(255, 255, 255, 62),
     },
     "transcribing": {
-        "accent": QColor("#34d399"),
-        "glow": QColor(52, 211, 153, 88),
+        "accent": QColor("#f8d36b"),
+        "glow": QColor(248, 211, 107, 82),
+    },
+    "pasting": {
+        "accent": QColor("#22c55e"),
+        "glow": QColor(34, 197, 94, 92),
     },
 }
 
@@ -93,7 +97,7 @@ class _OverlayWidget(QWidget):
     def set_state(self, state):
         if state in _THEME:
             self.state = state
-            if state not in ("loading", "listening", "transcribing"):
+            if state not in ("loading", "listening", "transcribing", "pasting"):
                 self._target_level = 0.0
                 self._levels = [0.0] * len(self._levels)
             self.update()
@@ -108,6 +112,7 @@ class _OverlayWidget(QWidget):
 
     def build_menu(self, options, on_select, current=None, on_quit=None,
                    cleanup=None, on_cleanup_toggle=None,
+                   learn_from_edits=None, on_learn_from_edits_toggle=None,
                    on_hotkey_capture=None):
         menu = QMenu(self)
         menu.setStyleSheet("""
@@ -162,6 +167,17 @@ class _OverlayWidget(QWidget):
             action.triggered.connect(lambda checked: on_cleanup_toggle(bool(checked)))
             menu.addAction(action)
 
+        if learn_from_edits is not None:
+            if cleanup is None:
+                menu.addSeparator()
+            action = QAction("Learn from edits", menu)
+            action.setCheckable(True)
+            action.setChecked(bool(learn_from_edits))
+            action.triggered.connect(
+                lambda checked: on_learn_from_edits_toggle(bool(checked))
+            )
+            menu.addAction(action)
+
         menu.addSeparator()
         menu.addAction("Quit Flow", on_quit or self.close)
         self._menu = menu
@@ -199,7 +215,7 @@ class _OverlayWidget(QWidget):
         if self.state == "listening":
             smoothed = self._levels[-1] * 0.35 + self._target_level * 0.65
             self._levels = self._levels[1:] + [smoothed]
-        elif self.state in ("loading", "transcribing"):
+        elif self.state in ("loading", "transcribing", "pasting"):
             self._levels = [
                 0.05 + 0.22 * (math.sin(self.tick * 0.11 + i * 0.55) + 1) / 2
                 for i, _ in enumerate(self._levels)
@@ -217,9 +233,12 @@ class _OverlayWidget(QWidget):
         )
 
         theme = _THEME[self.state]
+        accent = theme["accent"]
+        glow = theme["glow"]
+
         if self._hover:
             self._draw_hover_background(painter)
-        self._draw_waveform(painter, theme["accent"], theme["glow"])
+        self._draw_waveform(painter, accent, glow)
         if self._hover:
             self._draw_menu_dots(painter)
 
@@ -297,10 +316,13 @@ class Overlay:
 
     def set_menu(self, options, on_select, current=None, on_quit=None,
                  cleanup=None, on_cleanup_toggle=None,
+                 learn_from_edits=None, on_learn_from_edits_toggle=None,
                  on_hotkey_capture=None):
         self.widget.build_menu(
             options, on_select, current=current, on_quit=on_quit,
             cleanup=cleanup, on_cleanup_toggle=on_cleanup_toggle,
+            learn_from_edits=learn_from_edits,
+            on_learn_from_edits_toggle=on_learn_from_edits_toggle,
             on_hotkey_capture=on_hotkey_capture,
         )
 

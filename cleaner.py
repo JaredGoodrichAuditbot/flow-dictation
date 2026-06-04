@@ -24,6 +24,11 @@ _SYSTEM_PROMPT = (
     "or add any commentary or quotation marks. Output ONLY the corrected text."
 )
 
+_CORRECTION_PROMPT = (
+    "\n\nPreferred spellings/phrases learned from the user's edits. Use these "
+    "exact replacements when they fit the dictated text:\n"
+)
+
 _FILLER_WORDS = {
     "um", "uh", "er", "ah", "like", "you", "know",
 }
@@ -72,15 +77,25 @@ class TextCleaner:
             self.ready = True
             print("Text-cleanup model ready.")
 
-    def clean(self, text):
+    def clean(self, text, corrections=None):
         """Return a grammar-corrected version of text (or text itself on error)."""
         if not text or not text.strip():
             return text
         self.load()
         try:
+            system_prompt = _SYSTEM_PROMPT
+            if corrections:
+                lines = []
+                for item in corrections[:30]:
+                    source = item.get("source")
+                    target = item.get("target")
+                    if source and target:
+                        lines.append(f"- {source} -> {target}")
+                if lines:
+                    system_prompt += _CORRECTION_PROMPT + "\n".join(lines)
             out = self._llm.create_chat_completion(
                 messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": text},
                 ],
                 temperature=0.0,
