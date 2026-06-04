@@ -72,9 +72,9 @@ pause
 exit /b 0
 
 :find_iscc
+REM Note: %ProgramFiles(x86)% contains literal parens, so it must NOT appear
+REM inside a for (...) block. Use plain if-exist checks instead.
 set "ISCC="
-for %%P in (
-  "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-  "%ProgramFiles%\Inno Setup 6\ISCC.exe"
-) do if exist %%P set "ISCC=%%~P"
+if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
 exit /b 0

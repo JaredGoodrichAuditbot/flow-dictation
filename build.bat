@@ -25,14 +25,22 @@ echo.
 
 set "BVENV_PY=build-venv\Scripts\python.exe"
 
-echo === Creating build environment ===
-if exist build-venv rmdir /s /q build-venv
-%PYCMD% -m venv build-venv || goto :err
+REM Reuse the build environment if it already has everything (fast re-runs);
+REM only (re)create + install when it's missing or incomplete.
+if exist "%BVENV_PY%" (
+  "%BVENV_PY%" -c "import moonshine_voice, numpy, PyInstaller" >nul 2>nul && goto :have_env
+  echo Build environment incomplete - rebuilding it...
+  rmdir /s /q build-venv
+)
 
+echo === Creating build environment ===
+%PYCMD% -m venv build-venv || goto :err
 echo === Installing dependencies (first time downloads ~1 GB) ===
 "%BVENV_PY%" -m pip install --upgrade pip || goto :err
 "%BVENV_PY%" -m pip install -r requirements.txt || goto :err
 "%BVENV_PY%" -m pip install "pyinstaller>=6.11" || goto :err
+
+:have_env
 
 echo === Building exe ===
 "%BVENV_PY%" -m PyInstaller flow.spec --noconfirm || goto :err
