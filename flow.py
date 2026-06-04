@@ -44,7 +44,6 @@ import numpy as np
 import sounddevice as sd
 import keyboard
 import pyperclip
-from moonshine_voice import Transcriber, get_model_for_language
 
 from overlay import Overlay
 from config import load_config, save_config
@@ -52,22 +51,25 @@ from config import load_config, save_config
 # ----------------------------- config ------------------------------------- #
 HOTKEY = "right ctrl"     # hold this to record
 LANGUAGE = "en"           # Moonshine language code (en, es, ja, ko, zh, ...)
-SAMPLE_RATE = 16000       # mic capture rate; Moonshine resamples internally
+SAMPLE_RATE = 16000       # mic capture rate (16 kHz mono)
 PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
 
-# Selectable models (English). Each: key, menu label, Moonshine ModelArch int.
-# Picked at runtime via the pill's right-click menu; saved to config.
+# Selectable models, shown in the pill's right-click menu. Two engines:
+#   moonshine -> Moonshine ModelArch int (tiny/base/small/medium)
+#   parakeet  -> onnx-asr model name (NVIDIA Parakeet, most accurate; punctuated)
+# Each entry: key, menu label, engine, engine-specific parameter.
 MODELS = [
-    ("tiny",   "Tiny  -  fastest",          0),
-    ("base",   "Base  -  balanced",         1),
-    ("small",  "Small  -  more accurate",   4),
-    ("medium", "Medium  -  most accurate",  5),
+    ("tiny",     "Moonshine Tiny  -  fastest",   "moonshine", 0),
+    ("base",     "Moonshine Base",               "moonshine", 1),
+    ("small",    "Moonshine Small",              "moonshine", 4),
+    ("medium",   "Moonshine Medium",             "moonshine", 5),
+    ("parakeet", "Parakeet  -  most accurate",   "parakeet",  "nemo-parakeet-tdt-0.6b-v2"),
 ]
-_ARCH_BY_KEY = {k: a for (k, _l, a) in MODELS}
-_LABEL_BY_KEY = {k: l for (k, l, _a) in MODELS}
-DEFAULT_MODEL = "medium"  # most accurate out of the box; pick a faster one in the menu
+_SPEC_BY_KEY = {k: {"label": l, "engine": e, "param": p} for (k, l, e, p) in MODELS}
+SAFE_FALLBACK = "base"    # always-available light model if a choice fails to load
+DEFAULT_MODEL = "parakeet"  # most accurate out of the box; pick a faster one in the menu
 # -------------------------------------------------------------------------- #
 
 
@@ -109,27 +111,50 @@ class Recorder:
             return np.concatenate(self._frames, axis=0).flatten()
 
 
+class Engine:
+    """Wraps a loaded speech model so callers don't care which engine it is."""
+
+    def __init__(self, kind, model):
+        self.kind = kind
+        self.model = model
+
+    def transcribe(self, audio):
+        """Return text for a float32 mono 16 kHz waveform."""
+        if self.kind == "moonshine":
+            # Moonshine's offline API expects a plain list of float samples.
+            samples = audio.astype(np.float32).tolist()
+            transcript = self.model.transcribe_without_streaming(
+                samples, sample_rate=SAMPLE_RATE, flags=0
+            )
+            return " ".join(line.text for line in transcript.lines).strip()
+        # parakeet / onnx-asr: numpy float32 in, punctuated string out
+        text = self.model.recognize(
+            audio.astype(np.float32), sample_rate=SAMPLE_RATE
+        )
+        return (text or "").strip()
+
+
 def load_model(model_key):
-    """Download (first use) and load the chosen Moonshine model."""
-    arch = _ARCH_BY_KEY.get(model_key, _ARCH_BY_KEY[DEFAULT_MODEL])
-    label = _LABEL_BY_KEY.get(model_key, model_key).split("  -  ")[0]
-    print(f"Loading Moonshine '{label}' model for '{LANGUAGE}' "
-          f"(downloads on first use)...")
-    model_path, model_arch = get_model_for_language(LANGUAGE, arch)
-    transcriber = Transcriber(model_path=model_path, model_arch=model_arch)
+    """Download (first use) and load the chosen model, whichever engine it uses."""
+    spec = _SPEC_BY_KEY.get(model_key, _SPEC_BY_KEY[SAFE_FALLBACK])
+    print(f"Loading '{spec['label']}' (downloads on first use)...")
+    if spec["engine"] == "moonshine":
+        from moonshine_voice import Transcriber, get_model_for_language
+        model_path, model_arch = get_model_for_language(LANGUAGE, spec["param"])
+        engine = Engine("moonshine", Transcriber(model_path=model_path,
+                                                 model_arch=model_arch))
+    else:  # parakeet via onnx-asr
+        import onnx_asr
+        # int8 keeps the download ~600 MB and stays fast on CPU.
+        engine = Engine("parakeet",
+                        onnx_asr.load_model(spec["param"], quantization="int8"))
     print("Model ready.")
-    return transcriber
+    return engine
 
 
-def transcribe(model, audio):
-    """Return text for a float32 mono waveform using Moonshine."""
-    # Moonshine's offline API expects a plain list of float samples.
-    samples = audio.astype(np.float32).tolist()
-    transcript = model.transcribe_without_streaming(
-        samples, sample_rate=SAMPLE_RATE, flags=0
-    )
-    text = " ".join(line.text for line in transcript.lines).strip()
-    return text
+def transcribe(engine, audio):
+    """Return text for a float32 mono waveform using the loaded engine."""
+    return engine.transcribe(audio)
 
 
 def emit(text):
@@ -159,7 +184,7 @@ def _safe_clipboard_read():
 
 def main():
     cfg = load_config()
-    if cfg.get("model") not in _ARCH_BY_KEY:
+    if cfg.get("model") not in _SPEC_BY_KEY:
         cfg["model"] = DEFAULT_MODEL
 
     overlay = Overlay()
@@ -177,12 +202,15 @@ def main():
             ctx["model_key"] = model_key
         except Exception as exc:  # noqa: BLE001 - fall back to a safe model
             print(f"  ! failed to load '{model_key}': {exc}")
-            if model_key != DEFAULT_MODEL:
-                print(f"  falling back to '{DEFAULT_MODEL}'")
-                ctx["model"] = load_model(DEFAULT_MODEL)
-                ctx["model_key"] = DEFAULT_MODEL
-                cfg["model"] = DEFAULT_MODEL
-                save_config(cfg)
+            if model_key != SAFE_FALLBACK:
+                print(f"  falling back to '{SAFE_FALLBACK}'")
+                try:
+                    ctx["model"] = load_model(SAFE_FALLBACK)
+                    ctx["model_key"] = SAFE_FALLBACK
+                    cfg["model"] = SAFE_FALLBACK
+                    save_config(cfg)
+                except Exception as exc2:  # noqa: BLE001
+                    print(f"  ! fallback also failed: {exc2}")
         overlay.set_current(ctx["model_key"])
         ready.set()
         overlay.set_state("idle")

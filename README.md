@@ -43,15 +43,23 @@ desktop icon, and an uninstaller in *Add/Remove Programs*).
 
 ## Models
 
-All models are [Moonshine](https://github.com/moonshine-ai/moonshine), English,
-on-device. Switch live via the pill's right-click menu:
+All models run on-device (CPU, no GPU). Switch live via the pill's right-click
+menu — two engines are available:
 
-| Model  | Speed    | Accuracy                  |
-|--------|----------|---------------------------|
-| Tiny   | fastest  | lowest                    |
-| Base   | fast     | good                      |
-| Small  | slower   | higher                    |
-| Medium | slowest  | highest (≈ Whisper Large), default |
+| Model            | Engine    | Speed   | Accuracy                         |
+|------------------|-----------|---------|----------------------------------|
+| Moonshine Tiny   | Moonshine | fastest | lowest                           |
+| Moonshine Base   | Moonshine | fast    | good                             |
+| Moonshine Small  | Moonshine | slower  | higher                           |
+| Moonshine Medium | Moonshine | slow    | high                             |
+| **Parakeet**     | onnx-asr  | slower  | **highest** (6.05% WER, default) |
+
+- **Moonshine** ([repo](https://github.com/moonshine-ai/moonshine)) — small, very
+  fast, great on weak CPUs.
+- **Parakeet** — NVIDIA [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+  run via [onnx-asr](https://github.com/istupakov/onnx-asr) (no PyTorch/NeMo). Tops
+  the Open ASR leaderboard and adds automatic punctuation/capitalization. Larger
+  first-run download (~600 MB, int8) and a bit slower, but the most accurate.
 
 Your selection is saved to `%LOCALAPPDATA%\Flow\config.json`.
 

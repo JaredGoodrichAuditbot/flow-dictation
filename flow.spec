@@ -12,8 +12,8 @@ datas, binaries, hiddenimports = [], [], []
 # Packages with native libs / data files PyInstaller can't infer on its own.
 # Moonshine ships a compiled core + onnxruntime; numpy 2.x has C-extension
 # submodules the stock hook misses (numpy._core._exceptions etc). Collect all.
-for pkg in ("numpy", "moonshine_voice", "onnxruntime",
-            "sounddevice", "_sounddevice_data"):
+for pkg in ("numpy", "moonshine_voice", "onnx_asr", "onnxruntime",
+            "huggingface_hub", "sounddevice", "_sounddevice_data"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
