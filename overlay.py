@@ -73,11 +73,14 @@ class Overlay:
         if state in _THEME:
             self.state = state
 
-    def set_menu(self, options, on_select, current=None, on_quit=None):
+    def set_menu(self, options, on_select, current=None, on_quit=None,
+                 cleanup=None, on_cleanup_toggle=None):
         """Build the right-click menu. Call once on the main thread.
 
         options: list of (key, label). on_select(key) fires on choice.
         current: the key to show as selected. on_quit: optional callback.
+        cleanup: initial state of the text-cleanup toggle (bool), or None to
+        omit it. on_cleanup_toggle(bool) fires when toggled.
         """
         self._menu_var = tk.StringVar(value=current or (options[0][0] if options else ""))
         menu = tk.Menu(self.root, tearoff=0)
@@ -87,6 +90,14 @@ class Overlay:
             menu.add_radiobutton(
                 label=label, value=key, variable=self._menu_var,
                 command=lambda k=key: on_select(k),
+            )
+        if cleanup is not None:
+            menu.add_separator()
+            self._cleanup_var = tk.BooleanVar(value=bool(cleanup))
+            menu.add_checkbutton(
+                label="Clean up text (grammar)",
+                variable=self._cleanup_var,
+                command=lambda: on_cleanup_toggle(self._cleanup_var.get()),
             )
         menu.add_separator()
         menu.add_command(label="Quit Flow",

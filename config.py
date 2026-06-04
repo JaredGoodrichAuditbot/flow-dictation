@@ -9,7 +9,7 @@ import json
 import os
 
 APP_NAME = "Flow"
-DEFAULTS = {"model": "base"}
+DEFAULTS = {"model": "base", "cleanup": False}
 
 
 def _config_dir():

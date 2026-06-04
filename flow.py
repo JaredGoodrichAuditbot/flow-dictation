@@ -47,6 +47,7 @@ import pyperclip
 
 from overlay import Overlay
 from config import load_config, save_config
+from cleaner import TextCleaner
 
 # ----------------------------- config ------------------------------------- #
 HOTKEY = "right ctrl"     # hold this to record
@@ -216,6 +217,7 @@ def main():
 
     overlay = Overlay()
     recorder = Recorder(SAMPLE_RATE)
+    cleaner = TextCleaner()
     ready = threading.Event()
     ctx = {"model": None, "recording": False, "started_at": 0.0,
            "model_key": cfg["model"]}
@@ -251,13 +253,25 @@ def main():
         save_config(cfg)
         threading.Thread(target=_load, args=(model_key,), daemon=True).start()
 
+    def toggle_cleanup(enabled):
+        cfg["cleanup"] = bool(enabled)
+        save_config(cfg)
+        print(f"Text cleanup {'ON' if enabled else 'OFF'}.")
+        if enabled and not cleaner.ready:
+            # Preload in the background so the first dictation isn't slow.
+            threading.Thread(target=cleaner.load, daemon=True).start()
+
     overlay.set_menu(
         options=[(k, lbl) for (k, lbl, _e, _p) in MODELS],
         on_select=switch_model,
         current=cfg["model"],
         on_quit=lambda: overlay.root.destroy(),
+        cleanup=bool(cfg.get("cleanup")),
+        on_cleanup_toggle=toggle_cleanup,
     )
     threading.Thread(target=_load, args=(cfg["model"],), daemon=True).start()
+    if cfg.get("cleanup"):
+        threading.Thread(target=cleaner.load, daemon=True).start()
 
     def _process(audio):
         overlay.set_state("transcribing")
@@ -265,13 +279,20 @@ def main():
             t0 = time.time()
             text = transcribe(ctx["model"], audio)
             dt = time.time() - t0
-            if text:
-                print(f"  → {text!r}  ({dt:.1f}s)")
-                emit(text)
-            else:
+            if not text:
                 print("  (no speech detected)")
+                return
+            print(f"  → {text!r}  ({dt:.1f}s)")
+            if cfg.get("cleanup"):
+                if not cleaner.ready:
+                    overlay.set_state("loading")
+                cleaned = cleaner.clean(text)
+                if cleaned != text:
+                    print(f"  ✎ {cleaned!r}")
+                text = cleaned
+            emit(text)
         except Exception as exc:  # noqa: BLE001 - never leave the pill stuck
-            print(f"  ! transcription failed: {exc}")
+            print(f"  ! processing failed: {exc}")
         finally:
             overlay.set_state("idle")
 

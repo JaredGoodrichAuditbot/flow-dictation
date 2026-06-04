@@ -63,6 +63,19 @@ menu — two engines are available:
 
 Your selection is saved to `%LOCALAPPDATA%\Flow\config.json`.
 
+## Text cleanup (grammar)
+
+Right-click the pill → tick **Clean up text (grammar)** to polish each dictation
+before it's pasted. A small local LLM (Qwen2.5-0.5B-Instruct, ~491 MB, runs on
+CPU via [llama-cpp-python](https://github.com/abetlen/llama-cpp-python)):
+
+- fixes grammar, spelling, capitalization and punctuation
+- removes filler words ("um", "uh", "like") and false starts
+- keeps your meaning and wording — it never answers or adds content
+
+Off by default. When enabled, it downloads the model once, then adds ~1-2 s per
+dictation. Fully offline.
+
 ---
 
 ## Build it yourself

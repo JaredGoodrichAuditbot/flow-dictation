@@ -1,7 +1,14 @@
 # Multi-engine dictation. CPU-only, no CUDA. Works on Python 3.10-3.12.
-# Moonshine (fast/small) + NVIDIA Parakeet via onnx-asr (most accurate).
+# Prebuilt llama-cpp-python CPU wheels (avoids needing a C++ compiler):
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+
+# Speech-to-text: Moonshine (fast/small) + NVIDIA Parakeet via onnx-asr (accurate).
 moonshine-voice>=0.0.62
 onnx-asr[cpu,hub]>=0.6.0
+
+# Optional text cleanup (grammar) via a small local LLM (Qwen2.5-0.5B GGUF).
+llama-cpp-python>=0.3.0
+
 sounddevice>=0.5.1,<0.6
 numpy>=1.26,<3
 keyboard>=0.13.5
