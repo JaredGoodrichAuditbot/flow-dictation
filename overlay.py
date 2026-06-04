@@ -9,7 +9,7 @@ old tkinter overlay used by flow.py.
 import math
 import sys
 
-from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
@@ -20,16 +20,16 @@ _THEME = {
         "glow": QColor(167, 139, 250, 72),
     },
     "idle": {
-        "accent": QColor("#f5f7fb"),
-        "glow": QColor(255, 255, 255, 35),
+        "accent": QColor("#050607"),
+        "glow": QColor(255, 255, 255, 28),
     },
     "capturing": {
         "accent": QColor("#67e8f9"),
         "glow": QColor(103, 232, 249, 74),
     },
     "listening": {
-        "accent": QColor("#f5f7fb"),
-        "glow": QColor(255, 255, 255, 62),
+        "accent": QColor("#34d399"),
+        "glow": QColor(52, 211, 153, 88),
     },
     "transcribing": {
         "accent": QColor("#f8d36b"),
@@ -66,6 +66,7 @@ class _OverlayWidget(QWidget):
         self._target_level = 0.0
         self._menu = None
         self._menu_actions = {}
+        self._hover = False
 
         self.setFixedSize(self.W, self.H)
         self.setWindowFlags(
@@ -163,7 +164,11 @@ class _OverlayWidget(QWidget):
         self._menu = menu
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and self._menu_button_rect().contains(event.position()):
+            if self._menu is not None:
+                self._menu.popup(event.globalPosition().toPoint())
+            event.accept()
+        elif event.button() == Qt.LeftButton:
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
         elif event.button() == Qt.RightButton:
@@ -175,6 +180,16 @@ class _OverlayWidget(QWidget):
         if event.buttons() & Qt.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        event.accept()
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        event.accept()
 
     def _on_tick(self):
         self.tick += 1
@@ -199,12 +214,38 @@ class _OverlayWidget(QWidget):
         )
 
         theme = _THEME[self.state]
+        if self._hover:
+            self._draw_hover_background(painter)
         self._draw_waveform(painter, theme["accent"], theme["glow"])
+        if self._hover:
+            self._draw_menu_dots(painter)
+
+    def _menu_button_rect(self):
+        return QRectF(self.W - 34, 7, 26, self.H - 14)
+
+    def _draw_hover_background(self, painter):
+        rect = QRectF(3, 7, self.W - 6, self.H - 14)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 14, 14)
+        painter.fillPath(path, QColor(6, 7, 8, 82))
+        painter.setPen(QPen(QColor(255, 255, 255, 22), 1))
+        painter.drawPath(path)
+
+    def _draw_menu_dots(self, painter):
+        rect = self._menu_button_rect()
+        path = QPainterPath()
+        path.addRoundedRect(rect, 10, 10)
+        painter.fillPath(path, QColor(255, 255, 255, 14))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 150))
+        cy = rect.center().y()
+        for offset in (-5, 0, 5):
+            painter.drawEllipse(QPoint(int(rect.center().x() + offset), int(cy)), 1.35, 1.35)
 
     def _draw_waveform(self, painter, accent, glow):
         baseline = self.H / 2
         start = 10
-        end = self.W - 10
+        end = self.W - (39 if self._hover else 10)
         width = end - start
         step = width / (len(self._levels) - 1)
 
