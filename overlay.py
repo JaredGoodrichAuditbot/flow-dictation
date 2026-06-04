@@ -24,6 +24,7 @@ _TRANSPARENT_KEY = "#0a0b0c"
 _THEME = {
     "loading":      {"text": "Loading model...", "accent": "#8b8fa3"},
     "idle":         {"text": "Hold Right Ctrl",  "accent": "#6b7280"},
+    "capturing":    {"text": "Press key/mouse...", "accent": "#60a5fa"},
     "listening":    {"text": "Listening...",     "accent": "#3ddc84"},
     "transcribing": {"text": "Transcribing...",  "accent": "#f0b429"},
 }
@@ -36,6 +37,7 @@ class Overlay:
     def __init__(self, width=232, height=52):
         self.W, self.H = width, height
         self.state = "loading"
+        self.hotkey_label = "Right Ctrl"
         self.tick = 0
         self._drag = (0, 0)
 
@@ -74,13 +76,16 @@ class Overlay:
             self.state = state
 
     def set_menu(self, options, on_select, current=None, on_quit=None,
-                 cleanup=None, on_cleanup_toggle=None):
+                 cleanup=None, on_cleanup_toggle=None,
+                 on_hotkey_capture=None):
         """Build the right-click menu. Call once on the main thread.
 
         options: list of (key, label). on_select(key) fires on choice.
         current: the key to show as selected. on_quit: optional callback.
         cleanup: initial state of the text-cleanup toggle (bool), or None to
         omit it. on_cleanup_toggle(bool) fires when toggled.
+        on_hotkey_capture: optional callback that arms capture of the next key
+        or mouse-button press as the push-to-talk binding.
         """
         self._menu_var = tk.StringVar(value=current or (options[0][0] if options else ""))
         menu = tk.Menu(self.root, tearoff=0)
@@ -91,6 +96,10 @@ class Overlay:
                 label=label, value=key, variable=self._menu_var,
                 command=lambda k=key: on_select(k),
             )
+        if on_hotkey_capture is not None:
+            menu.add_separator()
+            menu.add_command(label="Set push-to-talk key...",
+                             command=on_hotkey_capture)
         if cleanup is not None:
             menu.add_separator()
             self._cleanup_var = tk.BooleanVar(value=bool(cleanup))
@@ -109,6 +118,13 @@ class Overlay:
         var = self._menu_var
         if var is not None:
             self.root.after(0, lambda: var.set(key))
+
+    def set_hotkey(self, key, label):
+        """Thread-safe: update idle text."""
+        def _apply():
+            self.hotkey_label = label
+
+        self.root.after(0, _apply)
 
     def mainloop(self):
         self.root.mainloop()
@@ -195,11 +211,14 @@ class Overlay:
         self._pill()
 
         theme = _THEME[self.state]
+        text = theme["text"]
+        if self.state == "idle":
+            text = f"Hold {self.hotkey_label}"
         cy = self.H // 2
         self._indicator(self.H // 2, cy, theme["accent"])
         self.canvas.create_text(
             self.H + 6, cy, anchor="w",
-            text=theme["text"], fill=_TEXT_COLOR,
+            text=text, fill=_TEXT_COLOR,
             font=("Segoe UI", 11, "bold"),
         )
         self.root.after(40, self._animate)
