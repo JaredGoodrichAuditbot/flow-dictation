@@ -28,12 +28,12 @@ _THEME = {
         "glow": QColor(103, 232, 249, 74),
     },
     "listening": {
-        "accent": QColor("#34d399"),
-        "glow": QColor(52, 211, 153, 88),
+        "accent": QColor("#f5f7fb"),
+        "glow": QColor(255, 255, 255, 62),
     },
     "transcribing": {
-        "accent": QColor("#f8d36b"),
-        "glow": QColor(248, 211, 107, 82),
+        "accent": QColor("#34d399"),
+        "glow": QColor(52, 211, 153, 88),
     },
 }
 
