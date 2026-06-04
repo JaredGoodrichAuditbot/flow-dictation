@@ -4,7 +4,7 @@
 ; Produces:  Output\FlowSetup.exe
 
 #define AppName "Flow Dictation"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 #define AppExe "flow.exe"
 
 [Setup]
