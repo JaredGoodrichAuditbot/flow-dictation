@@ -52,6 +52,7 @@ from config import load_config, save_config
 HOTKEY = "right ctrl"     # hold this to record
 LANGUAGE = "en"           # Moonshine language code (en, es, ja, ko, zh, ...)
 SAMPLE_RATE = 16000       # mic capture rate (16 kHz mono)
+INPUT_DEVICE = None       # None = auto-detect mic; or set a sounddevice index/name
 PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
@@ -88,6 +89,31 @@ class Recorder:
         with self._lock:
             self._frames.append(indata.copy())
 
+    def _find_input_device(self):
+        """Return a usable input device index, or None for sounddevice default.
+
+        Windows sometimes reports the default input device as -1 (no default
+        set), which makes sd.InputStream fail with 'Error querying device -1'.
+        In that case, scan for the first device that has input channels.
+        """
+        if INPUT_DEVICE is not None:
+            return INPUT_DEVICE
+        try:
+            default = sd.default.device
+            idx = default[0] if isinstance(default, (list, tuple)) else default
+            if idx is not None and idx >= 0:
+                if sd.query_devices(idx).get("max_input_channels", 0) > 0:
+                    return idx
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            for i, dev in enumerate(sd.query_devices()):
+                if dev.get("max_input_channels", 0) > 0:
+                    return i
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
     def start(self):
         with self._lock:
             self._frames = []
@@ -95,6 +121,7 @@ class Recorder:
             samplerate=self.sample_rate,
             channels=1,
             dtype="float32",
+            device=self._find_input_device(),
             callback=self._callback,
         )
         self._stream.start()
@@ -252,11 +279,16 @@ def main():
         if event.name != HOTKEY or not ready.is_set():
             return
         if event.event_type == "down" and not ctx["recording"]:
+            print("\n● recording...", end="", flush=True)
+            try:
+                recorder.start()
+            except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
+                print(f" mic error: {exc}")
+                overlay.set_state("idle")
+                return
             ctx["recording"] = True
             ctx["started_at"] = time.time()
-            print("\n● recording...", end="", flush=True)
             overlay.set_state("listening")
-            recorder.start()
         elif event.event_type == "up" and ctx["recording"]:
             ctx["recording"] = False
             held = time.time() - ctx["started_at"]
