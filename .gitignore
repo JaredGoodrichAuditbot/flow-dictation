@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environments (created by RUN.bat / build.bat on Windows)
+venv/
+build-venv/
+.venv/
+
+# PyInstaller build output
+build/
+dist/
+*.manifest
+
+# Inno Setup installer output
+Output/
+*.exe
+
+# Local config / logs / model caches
+flow.log
+*.log
