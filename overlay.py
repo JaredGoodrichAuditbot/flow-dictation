@@ -81,6 +81,9 @@ class _OverlayWidget(QWidget):
         self._timer.timeout.connect(self._on_tick)
         self._timer.start(16)
 
+    def _line_bounds(self):
+        return 10, self.W - 44
+
     def place_bottom_center(self):
         screen = QApplication.primaryScreen().availableGeometry()
         x = screen.x() + (screen.width() - self.W) // 2
@@ -221,7 +224,7 @@ class _OverlayWidget(QWidget):
             self._draw_menu_dots(painter)
 
     def _menu_button_rect(self):
-        return QRectF(self.W - 34, 7, 26, self.H - 14)
+        return QRectF(self.W - 31, 7, 25, self.H - 14)
 
     def _draw_hover_background(self, painter):
         rect = QRectF(3, 7, self.W - 6, self.H - 14)
@@ -244,8 +247,7 @@ class _OverlayWidget(QWidget):
 
     def _draw_waveform(self, painter, accent, glow):
         baseline = self.H / 2
-        start = 10
-        end = self.W - (39 if self._hover else 10)
+        start, end = self._line_bounds()
         width = end - start
         step = width / (len(self._levels) - 1)
 
