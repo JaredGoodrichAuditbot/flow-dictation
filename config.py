@@ -9,7 +9,7 @@ import json
 import os
 
 APP_NAME = "Flow"
-DEFAULTS = {"model": "base", "cleanup": False}
+DEFAULTS = {"model": "base", "cleanup": False, "hotkey": "right ctrl"}
 
 
 def _config_dir():

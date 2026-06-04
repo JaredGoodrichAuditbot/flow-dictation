@@ -3,7 +3,7 @@
 Hold a key, speak, release — your words are transcribed locally and typed
 wherever your cursor is. Works in any app (Notepad, browser, Slack, VS Code, …).
 
-- **Push-to-talk:** hold **Right Ctrl**, speak, release. Text pastes at the cursor.
+- **Push-to-talk:** hold **Right Ctrl** by default, speak, release. Text pastes at the cursor.
 - **On-device & private:** transcription runs locally with
   [Moonshine](https://github.com/moonshine-ai/moonshine). Fully offline after the
   first model download. No cloud, no API keys.
@@ -34,9 +34,10 @@ desktop icon, and an uninstaller in *Add/Remove Programs*).
 
 ### Using it
 
-- Click into any text box, **hold Right Ctrl**, speak, then **release**. The
+- Click into any text box, **hold Right Ctrl** by default, speak, then **release**. The
   text appears at your cursor.
-- **Right-click the floating pill** to change the speech model or quit.
+- **Right-click the floating pill** to change the speech model, set a
+  push-to-talk key or mouse button by pressing it, toggle text cleanup, or quit.
 - First launch downloads the model once (then it works offline).
 
 ---
@@ -112,11 +113,14 @@ Edit the config block near the top of [`flow.py`](flow.py):
 
 | Setting              | Description                                             |
 |----------------------|--------------------------------------------------------|
-| `HOTKEY`             | Push-to-talk key (default `"right ctrl"`).             |
+| `HOTKEY`             | Default push-to-talk key if no saved setting exists.   |
 | `LANGUAGE`           | Moonshine language code (`"en"`, `"es"`, `"ja"`, …).   |
 | `PASTE_OUTPUT`       | `True` = paste via clipboard; `False` = type keystrokes. |
 | `ADD_TRAILING_SPACE` | Append a space after each dictation.                   |
-| `DEFAULT_MODEL`      | Model on first launch (`"tiny"`/`"base"`/`"small"`/`"medium"`). |
+| `DEFAULT_MODEL`      | Model on first launch (`"tiny"`/`"base"`/`"small"`/`"medium"`/`"parakeet"`). |
+
+Runtime choices for model, hotkey, and text cleanup are saved to
+`%LOCALAPPDATA%\Flow\config.json`.
 
 ---
 

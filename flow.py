@@ -43,6 +43,7 @@ _ensure_streams()
 import numpy as np
 import sounddevice as sd
 import keyboard
+import mouse
 import pyperclip
 
 from overlay import Overlay
@@ -50,7 +51,7 @@ from config import load_config, save_config
 from cleaner import TextCleaner
 
 # ----------------------------- config ------------------------------------- #
-HOTKEY = "right ctrl"     # hold this to record
+HOTKEY = "right ctrl"     # default hold-to-record key
 LANGUAGE = "en"           # Moonshine language code (en, es, ja, ko, zh, ...)
 SAMPLE_RATE = 16000       # mic capture rate (16 kHz mono)
 INPUT_DEVICE = None       # None = auto-detect mic; or set a sounddevice index/name
@@ -72,7 +73,50 @@ MODELS = [
 _SPEC_BY_KEY = {k: {"label": l, "engine": e, "param": p} for (k, l, e, p) in MODELS}
 SAFE_FALLBACK = "base"    # always-available light model if a choice fails to load
 DEFAULT_MODEL = "parakeet"  # most accurate out of the box; pick a faster one in the menu
+
 # -------------------------------------------------------------------------- #
+
+
+def normalize_binding(value):
+    """Return a typed binding string. Bare saved values are legacy keyboard keys."""
+    if not isinstance(value, str) or not value:
+        return f"key:{HOTKEY}"
+    if value.startswith(("key:", "mouse:")):
+        return value
+    return f"key:{value}"
+
+
+def binding_label(binding):
+    """Return a readable label for keyboard keys and mouse buttons."""
+    binding = normalize_binding(binding)
+    kind, name = binding.split(":", 1)
+    aliases = {
+        "ctrl": "Ctrl",
+        "alt": "Alt",
+        "shift": "Shift",
+        "esc": "Esc",
+        "space": "Space",
+        "enter": "Enter",
+        "tab": "Tab",
+        "backspace": "Backspace",
+        "caps lock": "Caps Lock",
+        "right ctrl": "Right Ctrl",
+        "left ctrl": "Left Ctrl",
+        "right alt": "Right Alt",
+        "left alt": "Left Alt",
+        "right shift": "Right Shift",
+        "left shift": "Left Shift",
+    }
+    if kind == "mouse":
+        mouse_aliases = {
+            "left": "Left Mouse",
+            "right": "Right Mouse",
+            "middle": "Middle Mouse",
+            "x": "Mouse Button 4",
+            "x2": "Mouse Button 5",
+        }
+        return mouse_aliases.get(name, f"Mouse {name.replace('_', ' ').title()}")
+    return aliases.get(name, name.replace("_", " ").title())
 
 
 class Recorder:
@@ -214,13 +258,15 @@ def main():
     cfg = load_config()
     if cfg.get("model") not in _SPEC_BY_KEY:
         cfg["model"] = DEFAULT_MODEL
+    cfg["hotkey"] = normalize_binding(cfg.get("hotkey"))
 
     overlay = Overlay()
     recorder = Recorder(SAMPLE_RATE)
     cleaner = TextCleaner()
     ready = threading.Event()
     ctx = {"model": None, "recording": False, "started_at": 0.0,
-           "model_key": cfg["model"]}
+           "model_key": cfg["model"], "binding": cfg["hotkey"],
+           "capturing_hotkey": False}
 
     # (Re)load a model on a worker thread so the overlay can animate "Loading...".
     def _load(model_key):
@@ -243,7 +289,7 @@ def main():
         overlay.set_current(ctx["model_key"])
         ready.set()
         overlay.set_state("idle")
-        print(f"\nReady [{ctx['model_key']}]. Hold [{HOTKEY}] to dictate. "
+        print(f"\nReady [{ctx['model_key']}]. Hold [{binding_label(ctx['binding'])}] to dictate. "
               f"Right-click the pill to change model.")
 
     def switch_model(model_key):
@@ -261,6 +307,24 @@ def main():
             # Preload in the background so the first dictation isn't slow.
             threading.Thread(target=cleaner.load, daemon=True).start()
 
+    def start_hotkey_capture():
+        if ctx["recording"]:
+            return
+        ctx["capturing_hotkey"] = True
+        overlay.set_state("capturing")
+        print("Press any single key or mouse button to set it as push-to-talk.")
+
+    def switch_binding(binding):
+        if ctx["recording"]:
+            return
+        binding = normalize_binding(binding)
+        ctx["binding"] = binding
+        cfg["hotkey"] = binding
+        save_config(cfg)
+        overlay.set_hotkey(binding, binding_label(binding))
+        overlay.set_state("idle")
+        print(f"Push-to-talk changed to {binding_label(binding)}.")
+
     overlay.set_menu(
         options=[(k, lbl) for (k, lbl, _e, _p) in MODELS],
         on_select=switch_model,
@@ -268,7 +332,9 @@ def main():
         on_quit=lambda: overlay.root.destroy(),
         cleanup=bool(cfg.get("cleanup")),
         on_cleanup_toggle=toggle_cleanup,
+        on_hotkey_capture=start_hotkey_capture,
     )
+    overlay.set_hotkey(ctx["binding"], binding_label(ctx["binding"]))
     threading.Thread(target=_load, args=(cfg["model"],), daemon=True).start()
     if cfg.get("cleanup"):
         threading.Thread(target=cleaner.load, daemon=True).start()
@@ -296,33 +362,65 @@ def main():
         finally:
             overlay.set_state("idle")
 
-    def on_event(event):
-        if event.name != HOTKEY or not ready.is_set():
+    def start_recording():
+        if ctx["recording"]:
+            return
+        print("\n● recording...", end="", flush=True)
+        try:
+            recorder.start()
+        except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
+            print(f" mic error: {exc}")
+            overlay.set_state("idle")
+            return
+        ctx["recording"] = True
+        ctx["started_at"] = time.time()
+        overlay.set_state("listening")
+
+    def stop_recording():
+        if not ctx["recording"]:
+            return
+        ctx["recording"] = False
+        held = time.time() - ctx["started_at"]
+        audio = recorder.stop()
+        print(" done.", flush=True)
+        if held < MIN_SECONDS or audio.size == 0:
+            print("  (too short, ignored)")
+            overlay.set_state("idle")
+            return
+        # Transcribe off the hook thread so the overlay stays responsive.
+        threading.Thread(target=_process, args=(audio,), daemon=True).start()
+
+    def on_key_event(event):
+        if ctx["capturing_hotkey"]:
+            if event.event_type == "down":
+                ctx["capturing_hotkey"] = False
+                switch_binding(f"key:{event.name}")
+            return
+        if ctx["binding"] != f"key:{event.name}" or not ready.is_set():
             return
         if event.event_type == "down" and not ctx["recording"]:
-            print("\n● recording...", end="", flush=True)
-            try:
-                recorder.start()
-            except Exception as exc:  # noqa: BLE001 - mic problem, don't crash
-                print(f" mic error: {exc}")
-                overlay.set_state("idle")
-                return
-            ctx["recording"] = True
-            ctx["started_at"] = time.time()
-            overlay.set_state("listening")
+            start_recording()
         elif event.event_type == "up" and ctx["recording"]:
-            ctx["recording"] = False
-            held = time.time() - ctx["started_at"]
-            audio = recorder.stop()
-            print(" done.", flush=True)
-            if held < MIN_SECONDS or audio.size == 0:
-                print("  (too short, ignored)")
-                overlay.set_state("idle")
-                return
-            # Transcribe off the hotkey thread so the overlay stays responsive.
-            threading.Thread(target=_process, args=(audio,), daemon=True).start()
+            stop_recording()
 
-    keyboard.hook(on_event)
+    def on_mouse_event(event):
+        if not hasattr(event, "button") or not hasattr(event, "event_type"):
+            return
+        binding = f"mouse:{event.button}"
+        if ctx["capturing_hotkey"]:
+            if event.event_type == "down":
+                ctx["capturing_hotkey"] = False
+                switch_binding(binding)
+            return
+        if ctx["binding"] != binding or not ready.is_set():
+            return
+        if event.event_type == "down" and not ctx["recording"]:
+            start_recording()
+        elif event.event_type == "up" and ctx["recording"]:
+            stop_recording()
+
+    keyboard.hook(on_key_event)
+    mouse.hook(on_mouse_event)
     overlay.mainloop()  # blocks on the main thread; Ctrl+C exits
 
 

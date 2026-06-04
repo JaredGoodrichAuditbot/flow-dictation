@@ -12,4 +12,5 @@ llama-cpp-python>=0.3.0
 sounddevice>=0.5.1,<0.6
 numpy>=1.26,<3
 keyboard>=0.13.5
+mouse>=0.7.1
 pyperclip>=1.9.0
