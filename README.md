@@ -49,9 +49,9 @@ on-device. Switch live via the pill's right-click menu:
 | Model  | Speed    | Accuracy                  |
 |--------|----------|---------------------------|
 | Tiny   | fastest  | lowest                    |
-| Base   | fast     | good (default)            |
+| Base   | fast     | good                      |
 | Small  | slower   | higher                    |
-| Medium | slowest  | highest (≈ Whisper Large) |
+| Medium | slowest  | highest (≈ Whisper Large), default |
 
 Your selection is saved to `%LOCALAPPDATA%\Flow\config.json`.
 

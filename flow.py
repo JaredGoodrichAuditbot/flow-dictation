@@ -67,7 +67,7 @@ MODELS = [
 ]
 _ARCH_BY_KEY = {k: a for (k, _l, a) in MODELS}
 _LABEL_BY_KEY = {k: l for (k, l, _a) in MODELS}
-DEFAULT_MODEL = "base"
+DEFAULT_MODEL = "medium"  # most accurate out of the box; pick a faster one in the menu
 # -------------------------------------------------------------------------- #
 
 
