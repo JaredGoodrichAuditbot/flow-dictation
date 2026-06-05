@@ -10,10 +10,13 @@ Toggled on/off from the pill's right-click menu.
 
 import re
 import threading
+from collections import Counter
 
 REPO_ID = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
 FILENAME = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
 MIN_WORD_OVERLAP = 0.70
+MIN_WORD_ORDER = 0.90
+MAX_WORD_EXPANSION = 1.25
 
 _SYSTEM_PROMPT = (
     "You are a conservative dictation proofreader. Fix grammar, spelling, "
@@ -48,9 +51,71 @@ def _word_overlap_ratio(original, cleaned):
     original_words = _content_words(original)
     if not original_words:
         return 1.0
-    cleaned_words = set(_content_words(cleaned))
-    kept = sum(1 for word in original_words if word in cleaned_words)
+    original_counts = Counter(original_words)
+    cleaned_counts = Counter(_content_words(cleaned))
+    kept = sum(
+        min(count, cleaned_counts.get(word, 0))
+        for word, count in original_counts.items()
+    )
     return kept / len(original_words)
+
+
+def _lcs_length(left, right):
+    if not left or not right:
+        return 0
+    previous = [0] * (len(right) + 1)
+    for left_word in left:
+        current = [0]
+        for j, right_word in enumerate(right, 1):
+            if left_word == right_word:
+                current.append(previous[j - 1] + 1)
+            else:
+                current.append(max(previous[j], current[j - 1]))
+        previous = current
+    return previous[-1]
+
+
+def _word_order_ratio(original, cleaned):
+    """Return how much of the shared content-word sequence keeps its order."""
+    original_words = _content_words(original)
+    cleaned_words = _content_words(cleaned)
+    common = sum((Counter(original_words) & Counter(cleaned_words)).values())
+    if common < 4:
+        return 1.0
+    return _lcs_length(original_words, cleaned_words) / common
+
+
+def _word_expansion_ratio(original, cleaned):
+    original_count = len(_content_words(original))
+    if original_count == 0:
+        return 1.0
+    return len(_content_words(cleaned)) / original_count
+
+
+def _minimum_word_overlap(word_count):
+    if word_count <= 4:
+        return 0.50
+    if word_count <= 8:
+        return 0.625
+    return MIN_WORD_OVERLAP
+
+
+def _cleanup_rejection_reason(original, cleaned):
+    original_count = len(_content_words(original))
+    overlap = _word_overlap_ratio(original, cleaned)
+    if overlap < _minimum_word_overlap(original_count):
+        return f"word overlap {overlap:.0%}"
+
+    order = _word_order_ratio(original, cleaned)
+    if order < MIN_WORD_ORDER:
+        return f"word order {order:.0%}"
+
+    cleaned_count = len(_content_words(cleaned))
+    allowed_count = max(original_count + 2, int(original_count * MAX_WORD_EXPANSION))
+    if cleaned_count > allowed_count:
+        return f"word expansion {cleaned_count}/{original_count}"
+
+    return None
 
 
 class TextCleaner:
@@ -105,9 +170,9 @@ class TextCleaner:
             # The model occasionally wraps output in quotes; strip a matched pair.
             if len(result) >= 2 and result[0] in "\"'" and result[-1] == result[0]:
                 result = result[1:-1].strip()
-            overlap = _word_overlap_ratio(text, result)
-            if overlap < MIN_WORD_OVERLAP:
-                print(f"  ! cleanup rejected: word overlap {overlap:.0%}")
+            rejection = _cleanup_rejection_reason(text, result)
+            if rejection:
+                print(f"  ! cleanup rejected: {rejection}")
                 return text
             return result or text
         except Exception as exc:  # noqa: BLE001 - never lose the user's text
