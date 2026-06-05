@@ -35,7 +35,7 @@ desktop icon, and an uninstaller in *Add/Remove Programs*).
 - Click into any text box, **hold Right Ctrl** by default, speak, then **release**. The
   text appears at your cursor.
 - **Right-click the floating pill** to set a
-  push-to-talk key or mouse button by pressing it, toggle text cleanup, toggle
+  push-to-talk key combination or mouse button by pressing it, toggle text cleanup, toggle
   edit learning, or quit.
 - First launch downloads the model once (then it works offline).
 

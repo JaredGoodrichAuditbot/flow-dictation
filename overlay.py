@@ -157,7 +157,7 @@ class _OverlayWidget(QWidget):
 
         if on_hotkey_capture is not None:
             menu.addSeparator()
-            menu.addAction("Set push-to-talk key...", on_hotkey_capture)
+            menu.addAction("Set push-to-talk shortcut...", on_hotkey_capture)
 
         if cleanup is not None:
             menu.addSeparator()

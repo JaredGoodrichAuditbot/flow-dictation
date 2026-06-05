@@ -60,6 +60,7 @@ PASTE_OUTPUT = True       # True = clipboard + Ctrl+V; False = type it out
 ADD_TRAILING_SPACE = True # append a space after each dictation
 MIN_SECONDS = 0.3         # ignore accidental taps shorter than this
 MIN_SPEECH_RMS = 0.006    # ignore near-silent holds before calling the model
+HOTKEY_CAPTURE_SECONDS = 0.45
 WAKE_WORD_ENABLED = True  # listen for "Jarvis" without holding the hotkey
 WAKE_WORD = "jarvis"
 WAKE_WORD_VARIANTS = ("jarvis", "javis", "jarves", "jervis")
@@ -83,36 +84,124 @@ DEFAULT_MODEL = "parakeet"
 # -------------------------------------------------------------------------- #
 
 
+_KEY_ALIASES = {
+    "control": "ctrl",
+    "left control": "left ctrl",
+    "right control": "right ctrl",
+    "escape": "esc",
+    "return": "enter",
+    "win": "windows",
+    "cmd": "windows",
+}
+_KEY_LABELS = {
+    "ctrl": "Ctrl",
+    "control": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+    "windows": "Windows",
+    "esc": "Esc",
+    "space": "Space",
+    "enter": "Enter",
+    "tab": "Tab",
+    "backspace": "Backspace",
+    "caps lock": "Caps Lock",
+    "right ctrl": "Right Ctrl",
+    "left ctrl": "Left Ctrl",
+    "right alt": "Right Alt",
+    "left alt": "Left Alt",
+    "right shift": "Right Shift",
+    "left shift": "Left Shift",
+    "right windows": "Right Windows",
+    "left windows": "Left Windows",
+}
+_MODIFIER_ORDER = {"ctrl": 0, "alt": 1, "shift": 2, "windows": 3}
+
+
+def _canonical_key_name(name):
+    name = (name or "").strip().lower().replace("_", " ")
+    while "  " in name:
+        name = name.replace("  ", " ")
+    return _KEY_ALIASES.get(name, name)
+
+
+def _key_family(name):
+    name = _canonical_key_name(name)
+    families = {
+        "ctrl": {"ctrl", "left ctrl", "right ctrl"},
+        "alt": {"alt", "left alt", "right alt"},
+        "shift": {"shift", "left shift", "right shift"},
+        "windows": {"windows", "left windows", "right windows"},
+    }
+    for family, names in families.items():
+        if name in names:
+            return family
+    return name
+
+
+def _split_key_combo(name):
+    return [
+        _canonical_key_name(part)
+        for part in (name or "").split("+")
+        if _canonical_key_name(part)
+    ]
+
+
+def _combo_sort_key(name):
+    family = _key_family(name)
+    return (_MODIFIER_ORDER.get(family, 10), family, name)
+
+
+def _canonical_key_combo(name_or_parts):
+    parts = (
+        list(name_or_parts)
+        if isinstance(name_or_parts, (list, tuple, set))
+        else _split_key_combo(name_or_parts)
+    )
+    unique = []
+    seen = set()
+    for part in sorted((_canonical_key_name(p) for p in parts), key=_combo_sort_key):
+        if part and part not in seen:
+            unique.append(part)
+            seen.add(part)
+    return "+".join(unique)
+
+
+def _key_variants(name):
+    family = _key_family(name)
+    if family == "ctrl":
+        return ["ctrl", "left ctrl", "right ctrl", "control",
+                "left control", "right control"]
+    if family == "alt":
+        return ["alt", "left alt", "right alt"]
+    if family == "shift":
+        return ["shift", "left shift", "right shift"]
+    if family == "windows":
+        return ["windows", "left windows", "right windows", "win"]
+    return [name]
+
+
+def _key_label(name):
+    name = _canonical_key_name(name)
+    return _KEY_LABELS.get(name, name.title())
+
+
 def normalize_binding(value):
     """Return a typed binding string. Bare saved values are legacy keyboard keys."""
     if not isinstance(value, str) or not value:
         return f"key:{HOTKEY}"
-    if value.startswith(("key:", "mouse:")):
+    if value.startswith("key:"):
+        combo = _canonical_key_combo(value.split(":", 1)[1])
+        return f"key:{combo or HOTKEY}"
+    if value.startswith("mouse:"):
         return value
-    return f"key:{value}"
+    combo = _canonical_key_combo(value)
+    return f"key:{combo or HOTKEY}"
 
 
 def binding_label(binding):
     """Return a readable label for keyboard keys and mouse buttons."""
     binding = normalize_binding(binding)
     kind, name = binding.split(":", 1)
-    aliases = {
-        "ctrl": "Ctrl",
-        "alt": "Alt",
-        "shift": "Shift",
-        "esc": "Esc",
-        "space": "Space",
-        "enter": "Enter",
-        "tab": "Tab",
-        "backspace": "Backspace",
-        "caps lock": "Caps Lock",
-        "right ctrl": "Right Ctrl",
-        "left ctrl": "Left Ctrl",
-        "right alt": "Right Alt",
-        "left alt": "Left Alt",
-        "right shift": "Right Shift",
-        "left shift": "Left Shift",
-    }
     if kind == "mouse":
         mouse_aliases = {
             "left": "Left Mouse",
@@ -122,23 +211,43 @@ def binding_label(binding):
             "x2": "Mouse Button 5",
         }
         return mouse_aliases.get(name, f"Mouse {name.replace('_', ' ').title()}")
-    return aliases.get(name, name.replace("_", " ").title())
+    parts = _split_key_combo(name)
+    if len(parts) > 1:
+        return " + ".join(_key_label(part) for part in parts)
+    return _key_label(parts[0] if parts else name)
+
+
+def key_component_matches(name, event_name):
+    name = _canonical_key_name(name)
+    event_name = _canonical_key_name(event_name)
+    if name == event_name:
+        return True
+    return _key_family(name) == _key_family(event_name)
+
+
+def key_binding_pressed(binding):
+    binding = normalize_binding(binding)
+    kind, combo = binding.split(":", 1)
+    if kind != "key":
+        return False
+    parts = _split_key_combo(combo)
+    if not parts:
+        return False
+    for part in parts:
+        if not any(keyboard.is_pressed(name) for name in _key_variants(part)):
+            return False
+    return True
 
 
 def key_binding_matches(binding, event_name):
     binding = normalize_binding(binding)
-    kind, name = binding.split(":", 1)
-    if kind != "key" or not event_name:
+    kind, combo = binding.split(":", 1)
+    parts = _split_key_combo(combo)
+    if kind != "key" or not event_name or not parts:
         return False
-    event_name = event_name.strip().lower()
-    name = name.strip().lower()
-    if name == event_name:
-        return True
-    ctrl_names = {"ctrl", "control", "left ctrl", "right ctrl",
-                  "left control", "right control"}
-    if name in ctrl_names and event_name in ctrl_names:
-        return True
-    return False
+    if len(parts) == 1:
+        return key_component_matches(parts[0], event_name)
+    return any(key_component_matches(part, event_name) for part in parts)
 
 
 def key_poll_names(binding):
@@ -146,12 +255,7 @@ def key_poll_names(binding):
     kind, name = binding.split(":", 1)
     if kind != "key":
         return []
-    name = name.strip().lower()
-    ctrl_names = {"ctrl", "control", "left ctrl", "right ctrl",
-                  "left control", "right control"}
-    if name in ctrl_names:
-        return ["right ctrl", "ctrl", "left ctrl"]
-    return [name]
+    return _split_key_combo(name)
 
 
 class Recorder:
@@ -381,6 +485,25 @@ def _safe_clipboard_read():
         return None
 
 
+def _show_binding_alert(label):
+    def _show():
+        try:
+            if os.name == "nt":
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    None,
+                    f"Push-to-talk set to {label}.",
+                    "Flow",
+                    0x40,
+                )
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        print(f"Push-to-talk set to {label}.")
+
+    threading.Thread(target=_show, daemon=True).start()
+
+
 def main():
     cfg = load_config()
     if cfg.get("model") not in _SPEC_BY_KEY:
@@ -394,13 +517,15 @@ def main():
     ready = threading.Event()
     model_load_lock = threading.Lock()
     recording_lock = threading.RLock()
+    capture_lock = threading.Lock()
     transcription_lock = threading.Lock()
     ctx = {"model": None, "recording": False, "started_at": 0.0,
            "model_key": cfg["model"], "binding": cfg["hotkey"],
            "capturing_hotkey": False, "learning_session": None,
            "processing": False, "wake_recording": False, "wake_probe": False,
            "wake_probe_cancelled": False,
-           "hotkey_pressed": False}
+           "hotkey_pressed": False, "capture_keys": set(),
+           "capture_timer": None}
     shutdown = threading.Event()
 
     # (Re)load a model on a worker thread so the overlay can animate "Loading...".
@@ -505,11 +630,17 @@ def main():
     def start_hotkey_capture():
         if ctx["recording"]:
             return
-        ctx["capturing_hotkey"] = True
+        with capture_lock:
+            timer = ctx.get("capture_timer")
+            if timer is not None:
+                timer.cancel()
+            ctx["capture_timer"] = None
+            ctx["capture_keys"] = set()
+            ctx["capturing_hotkey"] = True
         overlay.set_state("capturing")
-        print("Press any single key or mouse button to set it as push-to-talk.")
+        print("Press a key combination or mouse button to set push-to-talk.")
 
-    def switch_binding(binding):
+    def switch_binding(binding, alert=True):
         if ctx["recording"]:
             return
         binding = normalize_binding(binding)
@@ -519,7 +650,30 @@ def main():
         save_config(cfg)
         overlay.set_hotkey(binding, binding_label(binding))
         overlay.set_state("idle")
-        print(f"Push-to-talk changed to {binding_label(binding)}.")
+        label = binding_label(binding)
+        print(f"Push-to-talk changed to {label}.")
+        if alert:
+            _show_binding_alert(label)
+
+    def _schedule_key_capture_finish_locked():
+        timer = ctx.get("capture_timer")
+        if timer is not None:
+            timer.cancel()
+        timer = threading.Timer(HOTKEY_CAPTURE_SECONDS, finish_key_capture)
+        timer.daemon = True
+        ctx["capture_timer"] = timer
+        timer.start()
+
+    def finish_key_capture():
+        with capture_lock:
+            if not ctx["capturing_hotkey"]:
+                return
+            keys = _canonical_key_combo(ctx["capture_keys"])
+            ctx["capture_keys"] = set()
+            ctx["capture_timer"] = None
+            ctx["capturing_hotkey"] = False
+        if keys:
+            switch_binding(f"key:{keys}")
 
     overlay.set_menu(
         options=[(k, lbl) for (k, lbl, _p) in MODELS],
@@ -582,7 +736,7 @@ def main():
         if not names:
             return False
         try:
-            return any(keyboard.is_pressed(name) for name in names)
+            return key_binding_pressed(ctx["binding"])
         except Exception as exc:  # noqa: BLE001
             print(f"  ! hotkey state check failed: {exc}")
             return bool(ctx.get("hotkey_pressed"))
@@ -729,19 +883,18 @@ def main():
             if names != last_names:
                 last_names = names
                 print(f"Hotkey poll ON for {binding_label(ctx['binding'])}: "
-                      f"{', '.join(names) if names else 'none'}.")
+                      f"{' + '.join(names) if names else 'none'}.")
             if not names or ctx["capturing_hotkey"] or ctx["wake_recording"]:
                 ctx["hotkey_pressed"] = False
                 last_pressed = False
                 time.sleep(0.05)
                 continue
-            pressed = False
-            for name in names:
-                try:
-                    pressed = pressed or keyboard.is_pressed(name)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"  ! hotkey poll failed for {name}: {exc}")
-                    time.sleep(0.25)
+            try:
+                pressed = key_binding_pressed(ctx["binding"])
+            except Exception as exc:  # noqa: BLE001
+                pressed = False
+                print(f"  ! hotkey poll failed for {binding_label(ctx['binding'])}: {exc}")
+                time.sleep(0.25)
             ctx["hotkey_pressed"] = pressed
             if pressed and not ctx["recording"]:
                 if ready.is_set():
@@ -762,8 +915,11 @@ def main():
         maybe_finish_expired_learning()
         if ctx["capturing_hotkey"]:
             if event.event_type == "down":
-                ctx["capturing_hotkey"] = False
-                switch_binding(f"key:{event.name}")
+                key_name = _canonical_key_name(event.name)
+                if key_name:
+                    with capture_lock:
+                        ctx["capture_keys"].add(key_name)
+                        _schedule_key_capture_finish_locked()
             return
         session = ctx.get("learning_session")
         if session is not None and event.event_type == "down":
@@ -793,7 +949,14 @@ def main():
         binding = f"mouse:{event.button}"
         if ctx["capturing_hotkey"]:
             if event.event_type == "down":
-                ctx["capturing_hotkey"] = False
+                with capture_lock:
+                    if ctx["capture_keys"]:
+                        return
+                    timer = ctx.get("capture_timer")
+                    if timer is not None:
+                        timer.cancel()
+                    ctx["capture_timer"] = None
+                    ctx["capturing_hotkey"] = False
                 switch_binding(binding)
             return
         if ctx.get("learning_session") is not None and event.event_type == "down":
